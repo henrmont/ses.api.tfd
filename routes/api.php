@@ -167,34 +167,26 @@ Route::middleware(['api', Auth::class])
     ->name('opinions.')
     ->controller(OpinionController::class)
     ->group(function () {
-        // Consultas e listagens principais
+        // Consultas e listagens
         Route::get('patient-requests/{type}', 'getPatientRequests')->name('patient-requests.index');
         Route::get('patient-requests/{type}/archived', 'getArchivePatientRequests')->name('patient-requests.archived');
         Route::get('reports/{report}/patient-requests/{patient_request}/history', 'getHistoryPatientRequests')->name('patient-requests.history');
-
-        // CRUD do Parecer (Opinions)
         Route::get('patient-requests/{patient_request}/opinions', 'getOpinions')->name('index');
+
+        // CRUD principal
         Route::post('patient-requests/{patient_request}', 'createOpinion')->name('store');
         Route::patch('{opinion}', 'updateOpinion')->name('update');
         Route::delete('{opinion}', 'deleteOpinion')->name('destroy');
 
-        // Tramitações e processamentos de solicitações
-        Route::patch('patient-requests/{patient_request}/process-to-social', 'processPatientRequestToSocial')->name('patient-requests.process-to-social');
-        Route::patch('patient-requests/{patient_request}/process-to-cost-and-travel', 'processPatientRequestToCostAssistanceAndTravel')->name('patient-requests.process-to-cost-and-travel');
+        // Tramitações e devoluções
         Route::patch('patient-requests/{patient_request}/undo/{type}', 'undoPatientRequest')->name('patient-requests.undo');
         Route::patch('patient-requests/{patient_request}/finish-back/{type}', 'finishBackPatientRequest')->name('patient-requests.finish-back');
 
-        // Ações de estado, movimentações e arquivamento
-        Route::patch('patient-requests/{type}/{patient_request}/archive', 'archivePatientRequest')->name('patient-requests.archive');
-        Route::patch('patient-requests/{type}/{patient_request}/halted', 'haltedPatientRequest')->name('patient-requests.halt');
-        Route::patch('patient-requests/{patient_request}/move-from-processes/{type}', 'movePatientRequestFromProcesses')->name('patient-requests.move-from-processes');
+        // Ações de estado e movimentações
+        Route::patch('patient-requests/{patient_request}/archive/{type}', 'archivePatientRequest')->name('patient-requests.archive');
+        Route::patch('patient-requests/{patient_request}/halted/{type}', 'haltedPatientRequest')->name('patient-requests.halt');
         Route::patch('patient-requests/{patient_request}/move-from-archive/{type}', 'movePatientRequestFromArchive')->name('patient-requests.move-from-archive');
         Route::patch('patient-requests/{patient_request}/move-from-others/{type}', 'movePatientRequestFromOthers')->name('patient-requests.move-from-others');
-
-        // Consultas de profissionais auxiliares
-        Route::get('social-professionals', 'getSocialProfessionals')->name('social-professionals.index');
-        Route::get('cost-assistance-professionals', 'getCostAssistanceProfessionals')->name('cost-assistance-professionals.index');
-        Route::get('travel-professionals', 'getTravelProfessionals')->name('travel-professionals.index');
     });
 
 Route::middleware(['api', Auth::class])
