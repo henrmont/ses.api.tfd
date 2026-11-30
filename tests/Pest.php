@@ -11,8 +11,19 @@
 |
 */
 
+use Database\Seeders\FDWSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
 pest()->extend(Tests\TestCase::class)
- // ->use(Illuminate\Foundation\Testing\RefreshDatabase::class)
+    ->use(RefreshDatabase::class)
+    ->beforeEach(function () {
+        static $fdwInitialized = false;
+
+        if (! $fdwInitialized) {
+            $this->seed(FDWSeeder::class);
+            $fdwInitialized = true;
+        }
+    })
     ->in('Feature');
 
 /*
