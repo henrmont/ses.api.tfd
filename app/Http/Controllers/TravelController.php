@@ -48,25 +48,8 @@ class TravelController extends Controller
                 $query->whereNull('back_to_social')->orWhereNull('back_from_travel');
             })
             ->where('is_travel_archived', false)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
-            ->with([
-                'report.patientCare.patient',
-                'report.patientCare.user.professional',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
+            ->with($this->patientRequestRelations())
             ->latest('id')
             ->get();
 
@@ -92,24 +75,7 @@ class TravelController extends Controller
                 $query->whereNull('back_to_social')->orWhereNull('back_from_travel');
             })
             ->where('is_travel_archived', true)
-            ->with([
-                'report.patientCare.patient',
-                'report.patientCare.user.professional',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->with($this->patientRequestRelations())
             ->latest('id')
             ->get();
 
@@ -139,7 +105,7 @@ class TravelController extends Controller
     /**
      * Sobrestar/paralisar a solicitação de passagem.
      */
-    public function haltedPatientRequest(PatientRequest $patient_request)
+    public function haltedPatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -149,7 +115,7 @@ class TravelController extends Controller
     /**
      * Desfazer ação / devolver solicitação no fluxo de passagens.
      */
-    public function undoPatientRequest(PatientRequest $patient_request, Request $request)
+    public function undoPatientRequest(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -159,7 +125,7 @@ class TravelController extends Controller
     /**
      * Mover solicitação a partir do arquivo.
      */
-    public function movePatientRequestFromArchive(PatientRequest $patient_request)
+    public function movePatientRequestFromArchive(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -169,7 +135,7 @@ class TravelController extends Controller
     /**
      * Mover solicitação a partir do setor "Outros".
      */
-    public function movePatientRequestFromOthers(PatientRequest $patient_request)
+    public function movePatientRequestFromOthers(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -179,17 +145,17 @@ class TravelController extends Controller
     /**
      * Arquivar a solicitação de passagem.
      */
-    public function archivePatientRequest(PatientRequest $patient_request)
+    public function archivePatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
-        return $this->travelService->archiveTravelPatientRequest($patient_request);
+        return $this->travelService->archivePatientRequest($patient_request);
     }
 
     /**
      * Finalizar devolução da solicitação de passagem.
      */
-    public function finishBackPatientRequest(PatientRequest $patient_request)
+    public function finishBackPatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -226,7 +192,7 @@ class TravelController extends Controller
     /**
      * Importar viagens via arquivo/requisição.
      */
-    public function importTravels(Request $request)
+    public function importTravels(Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem importar');
 
@@ -236,7 +202,7 @@ class TravelController extends Controller
     /**
      * Cadastrar nova viagem.
      */
-    public function createTravel(PatientRequest $patient_request, Request $request)
+    public function createTravel(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem criar');
 
@@ -246,7 +212,7 @@ class TravelController extends Controller
     /**
      * Atualizar dados da viagem.
      */
-    public function updateTravel(Travel $travel, Request $request)
+    public function updateTravel(Travel $travel, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -256,11 +222,11 @@ class TravelController extends Controller
     /**
      * Excluir uma viagem.
      */
-    public function deleteTravel(Travel $travel, Request $request)
+    public function deleteTravel(Travel $travel): JsonResponse
     {
         $this->authorize('tfd/passagem deletar');
 
-        return $this->travelService->deleteTravel($travel, $request);
+        return $this->travelService->deleteTravel($travel);
     }
 
     /*
@@ -287,7 +253,7 @@ class TravelController extends Controller
     /**
      * Adicionar passageiro à viagem.
      */
-    public function createPassenger(Travel $travel, Request $request)
+    public function createPassenger(Travel $travel, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -297,7 +263,7 @@ class TravelController extends Controller
     /**
      * Atualizar dados do passageiro.
      */
-    public function updatePassenger(Passenger $passenger, Request $request)
+    public function updatePassenger(Passenger $passenger, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -307,7 +273,7 @@ class TravelController extends Controller
     /**
      * Remover passageiro da viagem.
      */
-    public function deletePassenger(Passenger $passenger)
+    public function deletePassenger(Passenger $passenger): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -338,7 +304,7 @@ class TravelController extends Controller
     /**
      * Adicionar rota/trecho à viagem.
      */
-    public function createTravelRoute(Travel $travel, Request $request)
+    public function createTravelRoute(Travel $travel, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -348,7 +314,7 @@ class TravelController extends Controller
     /**
      * Atualizar rota/trecho da viagem.
      */
-    public function updateTravelRoute(TravelRoute $travel_route, Request $request)
+    public function updateTravelRoute(TravelRoute $travel_route, Request $request): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -358,7 +324,7 @@ class TravelController extends Controller
     /**
      * Excluir rota/trecho da viagem.
      */
-    public function deleteTravelRoute(TravelRoute $travel_route)
+    public function deleteTravelRoute(TravelRoute $travel_route): JsonResponse
     {
         $this->authorize('tfd/passagem atualizar');
 
@@ -370,26 +336,28 @@ class TravelController extends Controller
     | Validações Auxiliares
     |--------------------------------------------------------------------------
     */
-
     /**
-     * Verificar se o passageiro já está cadastrado na viagem.
+     * Relacionamentos padrão carregados nas listagens de solicitações.
      */
-    public function passengerExists(Travel $travel, Request $request): JsonResponse
+    private function patientRequestRelations(): array
     {
-        $this->authorize('tfd/passagem listar');
-
-        $isPatient = filter_var($request->is_patient, FILTER_VALIDATE_BOOLEAN);
-
-        $exists = $travel->passengers()
-            ->where(function ($query) use ($request, $isPatient) {
-                if ($isPatient) {
-                    $query->where('patient_id', $request->passenger_id);
-                } else {
-                    $query->where('escort_id', $request->passenger_id);
-                }
-            })
-            ->exists();
-
-        return response()->json($exists, JsonResponse::HTTP_OK);
+        return [
+            'report.patientCare.patient',
+            'report.patientCare.user.professional',
+            'report.cid',
+            'report.attachments',
+            'attachments',
+            'hospitalUnity',
+            'medicalProfessional',
+            'ownerProfessional',
+            'socialProfessional',
+            'travelProfessional',
+            'costAssistanceProfessional',
+            'accountabilityProfessional',
+            'travels.passengers.patient',
+            'travels.passengers.escort',
+            'costAssistances.costAssistanceDailies.dailyCost',
+            'accountabilities.accountabilityDailies.dailyCost',
+        ];
     }
 }

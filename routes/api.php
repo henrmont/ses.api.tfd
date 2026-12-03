@@ -211,7 +211,6 @@ Route::middleware(['api', Auth::class])
         Route::post('{travel}/passengers', 'createPassenger')->name('passengers.store');
         Route::patch('passengers/{passenger}', 'updatePassenger')->name('passengers.update');
         Route::delete('passengers/{passenger}', 'deletePassenger')->name('passengers.destroy');
-        Route::get('{travel}/passengers/exists', 'passengerExists')->name('passengers.exists');
 
         // Rotas da viagem (Routes)
         Route::get('{travel}/routes', 'getTravelRoutes')->name('routes.index');
@@ -220,7 +219,6 @@ Route::middleware(['api', Auth::class])
         Route::delete('routes/{travel_route}', 'deleteTravelRoute')->name('routes.destroy');
 
         // Tramitações e processamentos de solicitações
-        Route::patch('patient-requests/{patient_request}/escorts', 'patientRequestEscorts')->name('patient-requests.escorts');
         Route::patch('patient-requests/{patient_request}/undo', 'undoPatientRequest')->name('patient-requests.undo');
         Route::patch('patient-requests/{patient_request}/finish-back', 'finishBackPatientRequest')->name('patient-requests.finish-back');
 

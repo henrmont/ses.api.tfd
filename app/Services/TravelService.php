@@ -53,7 +53,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao alternar sobrestado da viagem: ' . $e->getMessage());
+            Log::error('Erro ao alternar sobrestado da viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -70,8 +70,8 @@ class TravelService
             $professionalId = Professional::where('user_id', auth()->id())->value('id');
 
             $patient_request->update([
-                'back_to_travel' => 'Retirou do arquivo',
-                'is_travel_archived' => false,
+                'back_to_travel'         => 'Retirou do arquivo',
+                'is_travel_archived'     => false,
                 'travel_professional_id' => $professionalId,
             ]);
 
@@ -81,7 +81,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -107,7 +107,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -147,7 +147,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao finalizar retorno da viagem: ' . $e->getMessage());
+            Log::error('Erro ao finalizar retorno da viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -156,7 +156,7 @@ class TravelService
     /**
      * Arquivar etapa de viagem da solicitação.
      */
-    public function archiveTravelPatientRequest(PatientRequest $patient_request): JsonResponse
+    public function archivePatientRequest(PatientRequest $patient_request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
@@ -169,7 +169,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao arquivar viagem da solicitação: ' . $e->getMessage());
+            Log::error('Erro ao arquivar viagem da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -190,8 +190,8 @@ class TravelService
             $this->tfd()->beginTransaction();
 
             $response = Http::timeout(300)->get('https://www.westonline.tur.br/tfdWS/TFD/vendas', [
-                'user' => 'tfdws',
-                'pwd' => '%4jK*M@jS',
+                'user'      => 'tfdws',
+                'pwd'       => '%4jK*M@jS',
                 'dtEmissao' => date('d/m/Y', strtotime($request->import_at)),
             ]);
 
@@ -208,22 +208,22 @@ class TravelService
                     if ($travel) {
                         if ($lastOS != $reservation['numeroOs']) {
                             $travel->update([
-                                'origin' => $reservation['origem'],
-                                'destination' => $reservation['destino'],
-                                'type' => $reservation['tipo'],
-                                'locator' => $reservation['localizador'],
+                                'origin'         => $reservation['origem'],
+                                'destination'    => $reservation['destino'],
+                                'type'           => $reservation['tipo'],
+                                'locator'        => $reservation['localizador'],
                                 'departure_date' => date('Y-m-d', strtotime($reservation['dataEmbarque'])),
-                                'description' => $reservation['descricaoOs'],
-                                'company' => $reservation['cia'],
+                                'description'    => $reservation['descricaoOs'],
+                                'company'        => $reservation['cia'],
                             ]);
 
                             foreach ($reservation['trechos']['trecho'] as $router) {
                                 $travel->travelRoutes()->create([
-                                    'departure' => $router['dataPartida'],
-                                    'arrival' => $router['dataChegada'],
-                                    'origin' => $router['dsOrigem'],
+                                    'departure'   => $router['dataPartida'],
+                                    'arrival'     => $router['dataChegada'],
+                                    'origin'      => $router['dsOrigem'],
                                     'destination' => $router['dsDestino'],
-                                    'family' => $router['familia'],
+                                    'family'      => $router['familia'],
                                 ]);
                             }
                         }
@@ -237,13 +237,13 @@ class TravelService
 
                             $travel->passengers()->create([
                                 'is_patient' => false,
-                                'escort_id' => $escortId,
-                                'tariff' => $passengerData['tarifa'],
-                                'tax' => $passengerData['taxas'],
-                                'type' => $passengerData['tipo'],
-                                'gender' => $passengerData['sexo'],
-                                'ticket' => $passengerData['numeroDoBilhete'],
-                                'discount' => $passengerData['du'],
+                                'escort_id'  => $escortId,
+                                'tariff'     => $passengerData['tarifa'],
+                                'tax'        => $passengerData['taxas'],
+                                'type'       => $passengerData['tipo'],
+                                'gender'     => $passengerData['sexo'],
+                                'ticket'     => $passengerData['numeroDoBilhete'],
+                                'discount'   => $passengerData['du'],
                             ]);
                         } else {
                             $patientId = Patient::where('document', $passengerData['cpf'])->value('id');
@@ -251,12 +251,12 @@ class TravelService
                             $travel->passengers()->create([
                                 'is_patient' => true,
                                 'patient_id' => $patientId,
-                                'tariff' => $passengerData['tarifa'],
-                                'tax' => $passengerData['taxas'],
-                                'type' => $passengerData['tipo'],
-                                'gender' => $passengerData['sexo'],
-                                'ticket' => $passengerData['numeroDoBilhete'],
-                                'discount' => $passengerData['du'],
+                                'tariff'     => $passengerData['tarifa'],
+                                'tax'        => $passengerData['taxas'],
+                                'type'       => $passengerData['tipo'],
+                                'gender'     => $passengerData['sexo'],
+                                'ticket'     => $passengerData['numeroDoBilhete'],
+                                'discount'   => $passengerData['du'],
                             ]);
                         }
                     }
@@ -297,7 +297,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar viagem: ' . $e->getMessage());
+            Log::error('Erro ao criar viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -319,7 +319,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar viagem: ' . $e->getMessage());
+            Log::error('Erro ao atualizar viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -341,7 +341,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar viagem: ' . $e->getMessage());
+            Log::error('Erro ao deletar viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -377,7 +377,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar passageiro: ' . $e->getMessage());
+            Log::error('Erro ao criar passageiro: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -399,7 +399,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar passageiro: ' . $e->getMessage());
+            Log::error('Erro ao atualizar passageiro: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -421,7 +421,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar passageiro: ' . $e->getMessage());
+            Log::error('Erro ao deletar passageiro: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -449,7 +449,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar rota da viagem: ' . $e->getMessage());
+            Log::error('Erro ao criar rota da viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -471,7 +471,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar rota da viagem: ' . $e->getMessage());
+            Log::error('Erro ao atualizar rota da viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -493,7 +493,7 @@ class TravelService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar rota da viagem: ' . $e->getMessage());
+            Log::error('Erro ao deletar rota da viagem: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
