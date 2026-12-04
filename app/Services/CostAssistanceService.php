@@ -10,7 +10,7 @@ use App\Models\Professional;
 use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -52,7 +52,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao alternar sobrestado da ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao alternar sobrestado da ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -66,10 +66,10 @@ class CostAssistanceService
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
+            $professionalId = $this->currentProfessionalId();
 
             $patient_request->update([
-                'is_cost_assistance_archived' => false,
+                'is_cost_assistance_archived'    => false,
                 'accountability_professional_id' => $professionalId,
             ]);
 
@@ -79,7 +79,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação do histórico: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação do histórico: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -93,10 +93,8 @@ class CostAssistanceService
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
-
             $patient_request->update([
-                'cost_assistance_professional_id' => $professionalId,
+                'cost_assistance_professional_id' => $this->currentProfessionalId(),
             ]);
 
             $this->tfd()->commit();
@@ -105,7 +103,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -119,12 +117,10 @@ class CostAssistanceService
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
-
             $patient_request->update([
-                'back_to_cost_assistance' => 'Retirou do arquivo',
-                'cost_assistance_professional_id' => $professionalId,
-                'is_cost_assistance_archived' => false,
+                'back_to_cost_assistance'         => 'Retirou do arquivo',
+                'cost_assistance_professional_id' => $this->currentProfessionalId(),
+                'is_cost_assistance_archived'     => false,
             ]);
 
             $this->tfd()->commit();
@@ -133,7 +129,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -157,7 +153,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao arquivar ajuda de custo da solicitação: ' . $e->getMessage());
+            Log::error('Erro ao arquivar ajuda de custo da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -173,23 +169,7 @@ class CostAssistanceService
 
             $patient_request->update(['back_to_cost_assistance' => null]);
 
-            $userProfessionalId = Professional::where('user_id', auth()->id())->value('id');
-
-            if ($patient_request->back_from_medical == $userProfessionalId) {
-                $patient_request->update(['back_from_medical' => null]);
-            }
-
-            if ($patient_request->back_from_social == $userProfessionalId) {
-                $patient_request->update(['back_from_social' => null]);
-            }
-
-            if ($patient_request->back_from_travel == $userProfessionalId) {
-                $patient_request->update(['back_from_travel' => null]);
-            }
-
-            if ($patient_request->back_from_cost_assistance == $userProfessionalId) {
-                $patient_request->update(['back_from_cost_assistance' => null]);
-            }
+            $this->clearBackFromForCurrentUser($patient_request);
 
             $this->tfd()->commit();
 
@@ -197,7 +177,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao finalizar retorno da ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao finalizar retorno da ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -206,7 +186,7 @@ class CostAssistanceService
     /**
      * Tramitar a solicitação de ajuda de custo para o setor de pagamento.
      */
-    public function processPatientRequestToPayment(PatientRequest $patient_request, Request $request): JsonResponse
+    public function processPatientRequestToPayment(PatientRequest $patient_request, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
@@ -214,25 +194,23 @@ class CostAssistanceService
             $payment = Payment::updateOrCreate(
                 [
                     'patient_request_id' => $patient_request->id,
-                    'cost_assistance_id' => $request->cost_assistance_id,
-                    'travel_id'          => $request->travel_id,
+                    'cost_assistance_id' => Arr::get($data, 'cost_assistance_id'),
+                    'travel_id'          => Arr::get($data, 'travel_id'),
                 ],
                 [
-                    'payment_professional_id' => $request->payment_professional_id,
+                    'payment_professional_id' => Arr::get($data, 'payment_professional_id'),
                 ]
             );
 
             $payment->paymentAttachments()->delete();
 
-            if (!empty($request->attachments)) {
-                foreach ($request->attachments as $attachment) {
-                    $attachmentId = $attachment['file_id'] ?? $attachment['id'] ?? null;
+            foreach (Arr::get($data, 'attachments', []) as $attachment) {
+                $attachmentId = $attachment['file_id'] ?? $attachment['id'] ?? null;
 
-                    if ($attachmentId) {
-                        $payment->paymentAttachments()->create([
-                            'patient_request_attachment_id' => $attachmentId,
-                        ]);
-                    }
+                if ($attachmentId) {
+                    $payment->paymentAttachments()->create([
+                        'patient_request_attachment_id' => $attachmentId,
+                    ]);
                 }
             }
 
@@ -242,7 +220,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao processar solicitação para pagamento: ' . $e->getMessage());
+            Log::error('Erro ao processar solicitação para pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -257,12 +235,12 @@ class CostAssistanceService
     /**
      * Criar registro de ajuda de custo.
      */
-    public function createCostAssistance(PatientRequest $patient_request, Request $request): JsonResponse
+    public function createCostAssistance(PatientRequest $patient_request, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $patient_request->costAssistances()->create($request->all());
+            $patient_request->costAssistances()->create($data);
 
             $this->tfd()->commit();
 
@@ -270,7 +248,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao criar ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -279,12 +257,12 @@ class CostAssistanceService
     /**
      * Atualizar dados da ajuda de custo.
      */
-    public function updateCostAssistance(CostAssistance $cost_assistance, Request $request): JsonResponse
+    public function updateCostAssistance(CostAssistance $cost_assistance, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $cost_assistance->update($request->all());
+            $cost_assistance->update($data);
 
             $this->tfd()->commit();
 
@@ -292,7 +270,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao atualizar ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -314,7 +292,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao deletar ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -329,12 +307,12 @@ class CostAssistanceService
     /**
      * Cadastrar diária na ajuda de custo.
      */
-    public function createCostAssistanceDaily(CostAssistance $cost_assistance, Request $request): JsonResponse
+    public function createCostAssistanceDaily(CostAssistance $cost_assistance, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $cost_assistance->costAssistanceDailies()->create($request->all());
+            $cost_assistance->costAssistanceDailies()->create($data);
 
             $this->tfd()->commit();
 
@@ -342,7 +320,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar diária da ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao criar diária da ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -351,12 +329,12 @@ class CostAssistanceService
     /**
      * Atualizar diária da ajuda de custo.
      */
-    public function updateCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily, Request $request): JsonResponse
+    public function updateCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $cost_assistance_daily->update($request->all());
+            $cost_assistance_daily->update($data);
 
             $this->tfd()->commit();
 
@@ -364,7 +342,7 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar diária da ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao atualizar diária da ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -386,9 +364,54 @@ class CostAssistanceService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar diária da ajuda de custo: ' . $e->getMessage());
+            Log::error('Erro ao deletar diária da ajuda de custo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auxiliares de Tramitação
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Retornar o ID do profissional vinculado ao usuário autenticado.
+     */
+    private function currentProfessionalId(): ?int
+    {
+        return Professional::where('user_id', auth()->id())->value('id');
+    }
+
+    /**
+     * Limpar campos de retorno atribuídos ao profissional atual.
+     */
+    private function clearBackFromForCurrentUser(PatientRequest $patient_request): void
+    {
+        $userProfessionalId = $this->currentProfessionalId();
+
+        if (!$userProfessionalId) {
+            return;
+        }
+
+        $backFromFields = [
+            'back_from_medical',
+            'back_from_social',
+            'back_from_travel',
+            'back_from_cost_assistance',
+        ];
+
+        $updates = [];
+
+        foreach ($backFromFields as $field) {
+            if ($patient_request->{$field} == $userProfessionalId) {
+                $updates[$field] = null;
+            }
+        }
+
+        if (!empty($updates)) {
+            $patient_request->update($updates);
         }
     }
 }

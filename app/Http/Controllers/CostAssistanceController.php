@@ -12,6 +12,7 @@ use App\Models\Report;
 use App\Services\CostAssistanceService;
 use App\Services\PatientRequestService;
 use App\Services\PatientService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -39,39 +40,10 @@ class CostAssistanceController extends Controller
     {
         $this->authorize('tfd/ajuda de custo listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
+        $patientRequests = $this->basePatientRequestsQuery()
             ->whereNull('back_to_travel')
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
-            })
             ->where('is_cost_assistance_archived', false)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
-            ->with([
-                'report.patientCare.user.professional',    
-                'report.patientCare.patient',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'costAssistances.payment',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->latest('id')
             ->get();
 
@@ -85,38 +57,10 @@ class CostAssistanceController extends Controller
     {
         $this->authorize('tfd/ajuda de custo listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
+        $patientRequests = $this->basePatientRequestsQuery()
             ->whereNull('back_to_travel')
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
-            })
             ->where('is_cost_assistance_archived', true)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
-            ->with([
-                'report.patientCare.user.professional',   
-                'report.patientCare.patient',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->latest('id')
             ->get();
 
@@ -132,23 +76,10 @@ class CostAssistanceController extends Controller
 
         $patientRequests = $report->patientRequests()
             ->whereNot('id', $patient_request->id)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->with([
                 'report.patientCare.patient',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
+                ...$this->patientRequestRelations(),
             ])
             ->latest('id')
             ->get();
@@ -159,7 +90,7 @@ class CostAssistanceController extends Controller
     /**
      * Obter saldo calculado do atendimento do paciente.
      */
-    public function getBalance(PatientCare $patient_care)
+    public function getBalance(PatientCare $patient_care): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo listar');
 
@@ -175,7 +106,7 @@ class CostAssistanceController extends Controller
     /**
      * Sobrestar/paralisar a solicitação de ajuda de custo.
      */
-    public function haltedPatientRequest(PatientRequest $patient_request)
+    public function haltedPatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -185,7 +116,7 @@ class CostAssistanceController extends Controller
     /**
      * Desfazer ação / devolver solicitação no fluxo de ajudas de custo.
      */
-    public function undoPatientRequest(PatientRequest $patient_request, Request $request)
+    public function undoPatientRequest(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -195,7 +126,7 @@ class CostAssistanceController extends Controller
     /**
      * Mover solicitação a partir do histórico.
      */
-    public function movePatientRequestFromHistory(PatientRequest $patient_request)
+    public function movePatientRequestFromHistory(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -205,7 +136,7 @@ class CostAssistanceController extends Controller
     /**
      * Mover solicitação a partir do setor "Outros".
      */
-    public function movePatientRequestFromOthers(PatientRequest $patient_request)
+    public function movePatientRequestFromOthers(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -215,7 +146,7 @@ class CostAssistanceController extends Controller
     /**
      * Mover solicitação a partir do arquivo.
      */
-    public function movePatientRequestFromArchive(PatientRequest $patient_request)
+    public function movePatientRequestFromArchive(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -225,7 +156,7 @@ class CostAssistanceController extends Controller
     /**
      * Arquivar a solicitação de ajuda de custo.
      */
-    public function archivePatientRequest(PatientRequest $patient_request)
+    public function archivePatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -235,7 +166,7 @@ class CostAssistanceController extends Controller
     /**
      * Finalizar devolução da solicitação de ajuda de custo.
      */
-    public function finishBackPatientRequest(PatientRequest $patient_request)
+    public function finishBackPatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -245,11 +176,20 @@ class CostAssistanceController extends Controller
     /**
      * Tramitar solicitação para o setor de pagamento.
      */
-    public function processPatientRequestToPayment(PatientRequest $patient_request, Request $request)
+    public function processPatientRequestToPayment(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
-        return $this->costAssistanceService->processPatientRequestToPayment($patient_request, $request);
+        $validated = $request->validate([
+            'cost_assistance_id'      => ['nullable', 'integer', 'exists:cost_assistances,id'],
+            'travel_id'               => ['nullable', 'integer', 'exists:travels,id'],
+            'payment_professional_id' => ['required', 'integer', 'exists:professionals,id'],
+            'attachments'             => ['nullable', 'array'],
+            'attachments.*.id'        => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
+            'attachments.*.file_id'   => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
+        ]);
+
+        return $this->costAssistanceService->processPatientRequestToPayment($patient_request, $validated);
     }
 
     /*
@@ -283,27 +223,27 @@ class CostAssistanceController extends Controller
     /**
      * Criar ajuda de custo.
      */
-    public function createCostAssistance(PatientRequest $patient_request, Request $request)
+    public function createCostAssistance(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo criar');
 
-        return $this->costAssistanceService->createCostAssistance($patient_request, $request);
+        return $this->costAssistanceService->createCostAssistance($patient_request, $request->all());
     }
 
     /**
      * Atualizar ajuda de custo.
      */
-    public function updateCostAssistance(CostAssistance $cost_assistance, Request $request)
+    public function updateCostAssistance(CostAssistance $cost_assistance, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
-        return $this->costAssistanceService->updateCostAssistance($cost_assistance, $request);
+        return $this->costAssistanceService->updateCostAssistance($cost_assistance, $request->all());
     }
 
     /**
      * Excluir ajuda de custo.
      */
-    public function deleteCostAssistance(CostAssistance $cost_assistance)
+    public function deleteCostAssistance(CostAssistance $cost_assistance): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo deletar');
 
@@ -334,27 +274,27 @@ class CostAssistanceController extends Controller
     /**
      * Cadastrar diária na ajuda de custo.
      */
-    public function createCostAssistanceDaily(CostAssistance $cost_assistance, Request $request)
+    public function createCostAssistanceDaily(CostAssistance $cost_assistance, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo criar');
 
-        return $this->costAssistanceService->createCostAssistanceDaily($cost_assistance, $request);
+        return $this->costAssistanceService->createCostAssistanceDaily($cost_assistance, $request->all());
     }
 
     /**
      * Atualizar diária da ajuda de custo.
      */
-    public function updateCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily, Request $request)
+    public function updateCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
-        return $this->costAssistanceService->updateCostAssistanceDaily($cost_assistance_daily, $request);
+        return $this->costAssistanceService->updateCostAssistanceDaily($cost_assistance_daily, $request->all());
     }
 
     /**
      * Excluir diária da ajuda de custo.
      */
-    public function deleteCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily)
+    public function deleteCostAssistanceDaily(CostAssistanceDaily $cost_assistance_daily): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo deletar');
 
@@ -394,7 +334,58 @@ class CostAssistanceController extends Controller
             ->get();
 
         return response()->json([
-            'payment_professionals'         => $paymentProfessionals
+            'payment_professionals' => $paymentProfessionals,
         ], JsonResponse::HTTP_OK);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Consultas e Relacionamentos Auxiliares
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Query base para listagens de solicitações no setor de ajuda de custo.
+     */
+    private function basePatientRequestsQuery(): Builder
+    {
+        return PatientRequest::query()
+            ->notPatientBack()
+            ->where(function ($query) {
+                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
+            })
+            ->where(function ($query) {
+                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
+            })
+            ->where(function ($query) {
+                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
+            })
+            ->with($this->patientRequestRelations());
+    }
+
+    /**
+     * Relacionamentos padrão carregados nas listagens de solicitações.
+     */
+    private function patientRequestRelations(): array
+    {
+        return [
+            'report.patientCare.user.professional',
+            'report.patientCare.patient',
+            'report.cid',
+            'report.attachments',
+            'attachments',
+            'hospitalUnity',
+            'medicalProfessional',
+            'ownerProfessional',
+            'socialProfessional',
+            'travelProfessional',
+            'costAssistanceProfessional',
+            'accountabilityProfessional',
+            'travels.passengers.patient',
+            'travels.passengers.escort',
+            'costAssistances.costAssistanceDailies.dailyCost',
+            'costAssistances.payment',
+            'accountabilities.accountabilityDailies.dailyCost',
+        ];
     }
 }

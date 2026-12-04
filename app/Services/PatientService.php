@@ -54,6 +54,39 @@ class PatientService
     }
 
     /**
+     * Calcular o saldo referente aos custos e prestação de contas do atendimento.
+     */
+    public function calcBalance(PatientCare $patient_care): JsonResponse
+    {
+        try {
+            $patient_care->loadMissing([
+                'reports.patientRequests.costAssistances.costAssistanceDailies.dailyCost',
+                'reports.patientRequests.accountabilities.accountabilityDailies.dailyCost',
+            ]);
+
+            $patientRequests = $patient_care->reports->flatMap->patientRequests;
+
+            $totalCosts = $patientRequests
+                ->flatMap->costAssistances
+                ->flatMap->costAssistanceDailies
+                ->sum(fn ($daily) => (float) $daily->amount * (float) optional($daily->dailyCost)->value);
+
+            $totalAccountabilities = $patientRequests
+                ->flatMap->accountabilities
+                ->flatMap->accountabilityDailies
+                ->sum(fn ($daily) => (float) $daily->amount * (float) optional($daily->dailyCost)->value);
+
+            $balance = round($totalCosts - $totalAccountabilities, 2);
+
+            return response()->json($balance, JsonResponse::HTTP_OK);
+        } catch (Exception $e) {
+            Log::error('Erro ao calcular saldo do paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+
+            return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
+        }
+    }
+
+    /**
      * Criar um novo paciente e seu atendimento (PatientCare).
      */
     public function createPatient(Request $request): JsonResponse

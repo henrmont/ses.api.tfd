@@ -9,7 +9,6 @@ use App\Models\Professional;
 use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -38,7 +37,7 @@ class AccountabilityService
             $this->tfd()->beginTransaction();
 
             $patient_request->update([
-                'is_accountability_bookmark' => !$patient_request->is_accountability_bookmark,
+                'is_accountability_bookmark' => ! $patient_request->is_accountability_bookmark,
             ]);
 
             $this->tfd()->commit();
@@ -51,25 +50,23 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao alternar sobrestado da prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao alternar sobrestado da prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
     /**
-     * Transferir solicitação para o profissional de prestação de contas atual.
+     * Transferir solicitação a partir do setor "Outros".
      */
     public function movePatientRequestFromOthers(PatientRequest $patient_request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
-
             $patient_request->update([
-                'accountability_professional_id' => $professionalId,
-                'is_cost_assistance_archived' => false,
+                'accountability_professional_id' => $this->currentProfessionalId(),
+                'is_accountability_archived'     => false,
             ]);
 
             $this->tfd()->commit();
@@ -78,7 +75,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação na prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação na prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -92,12 +89,10 @@ class AccountabilityService
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
-
             $patient_request->update([
-                'back_to_accountability' => 'Retirou do arquivo',
-                'accountability_professional_id' => $professionalId,
-                'is_accountability_archived' => false,
+                'back_to_accountability'         => 'Retirou do arquivo',
+                'accountability_professional_id' => $this->currentProfessionalId(),
+                'is_accountability_archived'     => false,
             ]);
 
             $this->tfd()->commit();
@@ -106,7 +101,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage());
+            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -130,7 +125,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao arquivar prestação de contas da solicitação: ' . $e->getMessage());
+            Log::error('Erro ao arquivar prestação de contas da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -145,12 +140,12 @@ class AccountabilityService
     /**
      * Criar registro de prestação de contas.
      */
-    public function createAccountability(PatientRequest $patient_request, Request $request): JsonResponse
+    public function createAccountability(PatientRequest $patient_request, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $patient_request->accountabilities()->create($request->all());
+            $patient_request->accountabilities()->create($data);
 
             $this->tfd()->commit();
 
@@ -158,7 +153,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao criar prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -167,12 +162,12 @@ class AccountabilityService
     /**
      * Atualizar registro de prestação de contas.
      */
-    public function updateAccountability(Accountability $accountability, Request $request): JsonResponse
+    public function updateAccountability(Accountability $accountability, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $accountability->update($request->all());
+            $accountability->update($data);
 
             $this->tfd()->commit();
 
@@ -180,7 +175,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao atualizar prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -202,7 +197,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao deletar prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -217,12 +212,12 @@ class AccountabilityService
     /**
      * Cadastrar diária na prestação de contas.
      */
-    public function createAccountabilityDaily(Accountability $accountability, Request $request): JsonResponse
+    public function createAccountabilityDaily(Accountability $accountability, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $accountability->accountabilityDailies()->create($request->all());
+            $accountability->accountabilityDailies()->create($data);
 
             $this->tfd()->commit();
 
@@ -230,7 +225,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar diária da prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao criar diária da prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -239,12 +234,12 @@ class AccountabilityService
     /**
      * Atualizar diária da prestação de contas.
      */
-    public function updateAccountabilityDaily(AccountabilityDaily $accountability_daily, Request $request): JsonResponse
+    public function updateAccountabilityDaily(AccountabilityDaily $accountability_daily, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $accountability_daily->update($request->all());
+            $accountability_daily->update($data);
 
             $this->tfd()->commit();
 
@@ -252,7 +247,7 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar diária da prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao atualizar diária da prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -274,9 +269,23 @@ class AccountabilityService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar diária da prestação de contas: ' . $e->getMessage());
+            Log::error('Erro ao deletar diária da prestação de contas: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auxiliares de Tramitação
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Retornar o ID do profissional vinculado ao usuário autenticado.
+     */
+    private function currentProfessionalId(): ?int
+    {
+        return Professional::where('user_id', auth()->id())->value('id');
     }
 }

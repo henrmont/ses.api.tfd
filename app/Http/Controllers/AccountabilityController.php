@@ -10,6 +10,7 @@ use App\Models\PatientRequest;
 use App\Services\AccountabilityService;
 use App\Services\PatientRequestService;
 use App\Services\PatientService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,37 +38,10 @@ class AccountabilityController extends Controller
     {
         $this->authorize('tfd/ajuda de custo listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
+        $patientRequests = $this->basePatientRequestsQuery()
             ->whereNotNull('accountability_professional_id')
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
-            })
             ->where('is_accountability_archived', false)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
-            ->with([
-                'report.patientCare.patient',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->latest('id')
             ->get();
 
@@ -81,37 +55,10 @@ class AccountabilityController extends Controller
     {
         $this->authorize('tfd/ajuda de custo listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
+        $patientRequests = $this->basePatientRequestsQuery()
             ->whereNull('back_to_travel')
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
-            })
             ->where('is_accountability_archived', true)
-            ->whereIn('type', ['Agendamento','Ação Judicial'])
-            ->with([
-                'report.patientCare.patient',
-                'report.cid',
-                'report.attachments',
-                'attachments',
-                'hospitalUnity',
-                'medicalProfessional',
-                'ownerProfessional',
-                'socialProfessional',
-                'travelProfessional',
-                'costAssistanceProfessional',
-                'accountabilityProfessional',
-                'travels.passengers.patient',
-                'travels.passengers.escort',
-                'costAssistances.costAssistanceDailies.dailyCost',
-                'accountabilities.accountabilityDailies.dailyCost',
-            ])
+            ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->latest('id')
             ->get();
 
@@ -121,7 +68,7 @@ class AccountabilityController extends Controller
     /**
      * Obter saldo calculado do atendimento do paciente.
      */
-    public function getBalance(PatientCare $patient_care)
+    public function getBalance(PatientCare $patient_care): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo listar');
 
@@ -137,7 +84,7 @@ class AccountabilityController extends Controller
     /**
      * Sobrestar/paralisar a solicitação na prestação de contas.
      */
-    public function haltedPatientRequest(PatientRequest $patient_request)
+    public function haltedPatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -147,7 +94,7 @@ class AccountabilityController extends Controller
     /**
      * Mover solicitação a partir do setor "Outros".
      */
-    public function movePatientRequestFromOthers(PatientRequest $patient_request)
+    public function movePatientRequestFromOthers(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -157,7 +104,7 @@ class AccountabilityController extends Controller
     /**
      * Mover solicitação a partir do arquivo.
      */
-    public function movePatientRequestFromArchive(PatientRequest $patient_request)
+    public function movePatientRequestFromArchive(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -167,7 +114,7 @@ class AccountabilityController extends Controller
     /**
      * Arquivar a solicitação de ajuda de custo.
      */
-    public function archivePatientRequest(PatientRequest $patient_request)
+    public function archivePatientRequest(PatientRequest $patient_request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
@@ -198,27 +145,27 @@ class AccountabilityController extends Controller
     /**
      * Criar registro de prestação de contas.
      */
-    public function createAccountability(PatientRequest $patient_request, Request $request)
+    public function createAccountability(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo criar');
 
-        return $this->accountabilityService->createAccountability($patient_request, $request);
+        return $this->accountabilityService->createAccountability($patient_request, $request->all());
     }
 
     /**
      * Atualizar registro de prestação de contas.
      */
-    public function updateAccountability(Accountability $accountability, Request $request)
+    public function updateAccountability(Accountability $accountability, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
-        return $this->accountabilityService->updateAccountability($accountability, $request);
+        return $this->accountabilityService->updateAccountability($accountability, $request->all());
     }
 
     /**
      * Excluir registro de prestação de contas.
      */
-    public function deleteAccountability(Accountability $accountability)
+    public function deleteAccountability(Accountability $accountability): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo deletar');
 
@@ -249,31 +196,31 @@ class AccountabilityController extends Controller
     /**
      * Cadastrar diária na prestação de contas.
      */
-    public function createAccountabilityDaily(Accountability $accountability, Request $request)
+    public function createAccountabilityDaily(Accountability $accountability, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo criar');
 
-        return $this->accountabilityService->createAccountabilityDaily($accountability, $request);
+        return $this->accountabilityService->createAccountabilityDaily($accountability, $request->all());
     }
 
     /**
      * Atualizar diária da prestação de contas.
      */
-    public function updateAccountabilityDaily(AccountabilityDaily $accountability_daily, Request $request)
+    public function updateAccountabilityDaily(AccountabilityDaily $accountability_daily, Request $request): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo atualizar');
 
-        return $this->accountabilityService->updateAccountabilityDaily($accountability_daily, $request);
+        return $this->accountabilityService->updateAccountabilityDaily($accountability_daily, $request->all());
     }
 
     /**
      * Excluir diária da prestação de contas.
      */
-    public function deleteAccountabilityDaily(AccountabilityDaily $accountability_daily, Request $request)
+    public function deleteAccountabilityDaily(AccountabilityDaily $accountability_daily): JsonResponse
     {
         $this->authorize('tfd/ajuda de custo deletar');
 
-        return $this->accountabilityService->deleteAccountabilityDaily($accountability_daily, $request);
+        return $this->accountabilityService->deleteAccountabilityDaily($accountability_daily);
     }
 
     /*
@@ -294,5 +241,54 @@ class AccountabilityController extends Controller
             ->get();
 
         return response()->json($dailyCosts, JsonResponse::HTTP_OK);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Consultas e Relacionamentos Auxiliares
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Query base para listagens de solicitações na prestação de contas.
+     */
+    private function basePatientRequestsQuery(): Builder
+    {
+        return PatientRequest::query()
+            ->notPatientBack()
+            ->where(function ($query) {
+                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
+            })
+            ->where(function ($query) {
+                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
+            })
+            ->where(function ($query) {
+                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
+            })
+            ->with($this->patientRequestRelations());
+    }
+
+    /**
+     * Relacionamentos padrão carregados nas listagens de solicitações.
+     */
+    private function patientRequestRelations(): array
+    {
+        return [
+            'report.patientCare.patient',
+            'report.cid',
+            'report.attachments',
+            'attachments',
+            'hospitalUnity',
+            'medicalProfessional',
+            'ownerProfessional',
+            'socialProfessional',
+            'travelProfessional',
+            'costAssistanceProfessional',
+            'accountabilityProfessional',
+            'travels.passengers.patient',
+            'travels.passengers.escort',
+            'costAssistances.costAssistanceDailies.dailyCost',
+            'accountabilities.accountabilityDailies.dailyCost',
+        ];
     }
 }
