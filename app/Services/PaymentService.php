@@ -8,7 +8,6 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -40,7 +39,7 @@ class PaymentService
             $this->tfd()->beginTransaction();
 
             $payment->update([
-                'is_payment_bookmark' => !$payment->is_payment_bookmark,
+                'is_payment_bookmark' => ! $payment->is_payment_bookmark,
             ]);
 
             $this->tfd()->commit();
@@ -53,7 +52,7 @@ class PaymentService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao alternar sobrestado do pagamento: ' . $e->getMessage());
+            Log::error('Erro ao alternar sobrestado do pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -77,7 +76,7 @@ class PaymentService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao arquivar pagamento: ' . $e->getMessage());
+            Log::error('Erro ao arquivar pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -86,12 +85,12 @@ class PaymentService
     /**
      * Atualizar dados cadastrais do pagamento.
      */
-    public function updatePayment(Payment $payment, Request $request): JsonResponse
+    public function updatePayment(Payment $payment, array $data): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $payment->update($request->all());
+            $payment->update($data);
 
             $this->tfd()->commit();
 
@@ -99,7 +98,7 @@ class PaymentService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar pagamento: ' . $e->getMessage());
+            Log::error('Erro ao atualizar pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -123,7 +122,7 @@ class PaymentService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover pagamento do arquivo: ' . $e->getMessage());
+            Log::error('Erro ao mover pagamento do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -137,10 +136,8 @@ class PaymentService
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
-
             $payment->update([
-                'payment_professional_id' => $professionalId,
+                'payment_professional_id' => $this->currentProfessionalId(),
             ]);
 
             $this->tfd()->commit();
@@ -149,7 +146,7 @@ class PaymentService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover pagamento de outros: ' . $e->getMessage());
+            Log::error('Erro ao mover pagamento de outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -167,21 +164,7 @@ class PaymentService
     public function downloadMergedPdf(Payment $payment): Response|JsonResponse
     {
         try {
-            $payment->load([
-                'paymentAttachments',
-                'patientRequest.report.patientCare.patient',
-                'patientRequest.report.cid',
-                'patientRequest.travels.passengers.patient',
-                'patientRequest.travels.passengers.escort',
-                'patientRequest.hospitalUnity',
-                'patientRequest.medicalProfessional',
-                'patientRequest.travelProfessional',
-                'costAssistance.passenger.patient',
-                'costAssistance.passenger.escort',
-                'travel.passengers.patient.fileDocument',
-                'travel.passengers.escort.fileDocument',
-                'travel.travelRoutes',
-            ]);
+            $payment->load($this->mergedPdfRelations());
 
             $attachments = $payment->paymentAttachments->map(fn($item) => [
                 'id'      => $item->patientRequestAttachment->id ?? null,
@@ -197,7 +180,7 @@ class PaymentService
                 'Access-Control-Expose-Headers' => 'Content-Disposition',
             ]);
         } catch (Exception $e) {
-            Log::error('Erro ao gerar PDF mesclado do pagamento: ' . $e->getMessage());
+            Log::error('Erro ao gerar PDF mesclado do pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => 'Erro ao gerar o PDF mesclado.'], JsonResponse::HTTP_BAD_REQUEST);
         }
@@ -209,25 +192,11 @@ class PaymentService
     public function downloadMemoPdf(Payment $payment): Response|JsonResponse
     {
         try {
-            $payment->load([
-                'paymentAttachments',
-                'patientRequest.report.patientCare.patient',
-                'patientRequest.report.cid',
-                'patientRequest.travels.passengers.patient',
-                'patientRequest.travels.passengers.escort',
-                'patientRequest.hospitalUnity',
-                'patientRequest.medicalProfessional',
-                'patientRequest.travelProfessional',
-                'costAssistance.passenger.patient',
-                'costAssistance.passenger.escort',
-                'costAssistance.costAssistanceDailies.dailyCost',
-                'travel.passengers.patient.fileDocument',
-                'travel.passengers.escort.fileDocument',
-                'travel.travelRoutes',
-            ]);
+            $payment->load($this->memoPdfRelations());
 
-            $pdfBinary = $this->generateMemoPdf($payment->toArray());
-            $filename  = "memorando_{$payment->document_number}.pdf";
+            $pdfBinary  = $this->generateMemoPdf($payment->toArray());
+            $identifier = $payment->document_number ?: $payment->id;
+            $filename   = "memorando_{$identifier}.pdf";
 
             return response($pdfBinary, JsonResponse::HTTP_OK, [
                 'Content-Type'                  => 'application/pdf',
@@ -235,10 +204,69 @@ class PaymentService
                 'Access-Control-Expose-Headers' => 'Content-Disposition',
             ]);
         } catch (Exception $e) {
-            Log::error('Erro ao gerar PDF do memorando de pagamento: ' . $e->getMessage());
+            Log::error('Erro ao gerar PDF do memorando de pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => 'Erro ao gerar o memorando.'], JsonResponse::HTTP_BAD_REQUEST);
         }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auxiliares de Tramitação e Relacionamentos
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Retornar o ID do profissional vinculado ao usuário autenticado.
+     */
+    private function currentProfessionalId(): ?int
+    {
+        return Professional::where('user_id', auth()->id())->value('id');
+    }
+
+    /**
+     * Relacionamentos necessários para o PDF mesclado.
+     */
+    private function mergedPdfRelations(): array
+    {
+        return [
+            'paymentAttachments',
+            'patientRequest.report.patientCare.patient',
+            'patientRequest.report.cid',
+            'patientRequest.travels.passengers.patient',
+            'patientRequest.travels.passengers.escort',
+            'patientRequest.hospitalUnity',
+            'patientRequest.medicalProfessional',
+            'patientRequest.travelProfessional',
+            'costAssistance.passenger.patient',
+            'costAssistance.passenger.escort',
+            'travel.passengers.patient.fileDocument',
+            'travel.passengers.escort.fileDocument',
+            'travel.travelRoutes',
+        ];
+    }
+
+    /**
+     * Relacionamentos necessários para o PDF de memorando.
+     */
+    private function memoPdfRelations(): array
+    {
+        return [
+            'paymentAttachments',
+            'patientRequest.report.patientCare.patient',
+            'patientRequest.report.cid',
+            'patientRequest.travels.passengers.patient',
+            'patientRequest.travels.passengers.escort',
+            'patientRequest.hospitalUnity',
+            'patientRequest.medicalProfessional',
+            'patientRequest.travelProfessional',
+            'costAssistance.passenger.patient',
+            'costAssistance.passenger.escort',
+            'costAssistance.costAssistanceDailies.dailyCost',
+            'travel.passengers.patient.fileDocument',
+            'travel.passengers.escort.fileDocument',
+            'travel.travelRoutes',
+        ];
     }
 
     /*
@@ -284,7 +312,7 @@ class PaymentService
                         $this->appendAttachment($passenger['escort']['file_document'], $fpdi);
                     }
                 } catch (Exception $e) {
-                    Log::error("Falha ao mesclar documentos do passageiro: " . $e->getMessage());
+                    Log::error("Falha ao mesclar documentos do passageiro: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
                 }
             }
         }
@@ -332,7 +360,7 @@ class PaymentService
             }
         } catch (Exception $e) {
             $attachmentId = $attachment['id'] ?? 'desconhecido';
-            Log::error("Falha ao mesclar anexo ID {$attachmentId}: " . $e->getMessage());
+            Log::error("Falha ao mesclar anexo ID {$attachmentId}: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
         }
     }
 

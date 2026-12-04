@@ -7,9 +7,11 @@ use App\Models\PatientRequest;
 use App\Models\Payment;
 use App\Services\PatientRequestService;
 use App\Services\PaymentService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 class PaymentController extends Controller
 {
@@ -33,17 +35,8 @@ class PaymentController extends Controller
     {
         $this->authorize('tfd/pagamento listar');
 
-        $payments = Payment::query()
-            ->whereHas('patientRequest', function ($query) {
-                $query->notPatientBack()
-                    ->whereNull('back_to_cost_assistance')
-                    ->whereNull('back_to_owner')
-                    ->whereNull('back_to_medical')
-                    ->whereNull('back_to_social')
-                    ->whereNull('back_to_travel');
-            })
+        $payments = $this->basePaymentsQuery()
             ->where('is_payment_archived', false)
-            ->with($this->getPaymentRelations())
             ->latest('id')
             ->get();
 
@@ -62,17 +55,8 @@ class PaymentController extends Controller
     {
         $this->authorize('tfd/pagamento listar');
 
-        $payments = Payment::query()
-            ->whereHas('patientRequest', function ($query) {
-                $query->notPatientBack()
-                    ->whereNull('back_to_cost_assistance')
-                    ->whereNull('back_to_owner')
-                    ->whereNull('back_to_medical')
-                    ->whereNull('back_to_social')
-                    ->whereNull('back_to_travel');
-            })
+        $payments = $this->basePaymentsQuery()
             ->where('is_payment_archived', true)
-            ->with($this->getPaymentRelations())
             ->latest('id')
             ->get();
 
@@ -93,7 +77,7 @@ class PaymentController extends Controller
     /**
      * Sobrestar/paralisar a solicitação de pagamento.
      */
-    public function haltedPayment(Payment $payment)
+    public function haltedPayment(Payment $payment): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
@@ -103,17 +87,17 @@ class PaymentController extends Controller
     /**
      * Atualizar os dados do pagamento.
      */
-    public function updatePayment(Payment $payment, Request $request)
+    public function updatePayment(Payment $payment, Request $request): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
-        return $this->paymentService->updatePayment($payment, $request);
+        return $this->paymentService->updatePayment($payment, $request->all());
     }
 
     /**
      * Desfazer ação / devolver solicitação no fluxo de pagamentos.
      */
-    public function undoPatientRequest(PatientRequest $patient_request, Request $request)
+    public function undoPatientRequest(PatientRequest $patient_request, Request $request): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
@@ -123,7 +107,7 @@ class PaymentController extends Controller
     /**
      * Arquivar a solicitação de pagamento.
      */
-    public function archivePayment(Payment $payment)
+    public function archivePayment(Payment $payment): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
@@ -133,7 +117,7 @@ class PaymentController extends Controller
     /**
      * Mover solicitação a partir do arquivo.
      */
-    public function movePaymentFromArchive(Payment $payment)
+    public function movePaymentFromArchive(Payment $payment): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
@@ -143,7 +127,7 @@ class PaymentController extends Controller
     /**
      * Mover solicitação a partir do setor "Outros".
      */
-    public function movePaymentFromOthers(Payment $payment)
+    public function movePaymentFromOthers(Payment $payment): JsonResponse
     {
         $this->authorize('tfd/pagamento atualizar');
 
@@ -159,7 +143,7 @@ class PaymentController extends Controller
     /**
      * Baixar PDF mesclado completo da solicitação.
      */
-    public function downloadMergedPdf(Payment $payment)
+    public function downloadMergedPdf(Payment $payment): Response|JsonResponse
     {
         $this->authorize('tfd/pagamento listar');
 
@@ -169,7 +153,7 @@ class PaymentController extends Controller
     /**
      * Baixar PDF do Memorando de pagamento.
      */
-    public function downloadMemoPdf(Payment $payment)
+    public function downloadMemoPdf(Payment $payment): Response|JsonResponse
     {
         $this->authorize('tfd/pagamento listar');
 
@@ -178,14 +162,31 @@ class PaymentController extends Controller
 
     /*
     |--------------------------------------------------------------------------
-    | Métodos Auxiliares
+    | Consultas e Relacionamentos Auxiliares
     |--------------------------------------------------------------------------
     */
 
     /**
-     * Retorna a lista padrão de relacionamentos com eager-loading.
+     * Query base para listagens de pagamentos.
      */
-    private function getPaymentRelations(): array
+    private function basePaymentsQuery(): Builder
+    {
+        return Payment::query()
+            ->whereHas('patientRequest', function ($query) {
+                $query->notPatientBack()
+                    ->whereNull('back_to_cost_assistance')
+                    ->whereNull('back_to_owner')
+                    ->whereNull('back_to_medical')
+                    ->whereNull('back_to_social')
+                    ->whereNull('back_to_travel');
+            })
+            ->with($this->paymentRelations());
+    }
+
+    /**
+     * Relacionamentos padrão carregados nas listagens de pagamentos.
+     */
+    private function paymentRelations(): array
     {
         return [
             'costAssistance.costAssistanceDailies.dailyCost',
