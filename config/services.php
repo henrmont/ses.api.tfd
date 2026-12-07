@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'users' => [
+        'default_password' => env('DEFAULT_USER_PASSWORD', '3c0#54ud3#m7'),
+    ],
+
 ];

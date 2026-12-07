@@ -4,6 +4,7 @@ namespace App\Services;
 
 use DomainException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -17,9 +18,10 @@ class RoleService
         'tfd/download',
     ];
 
-    /**
-     * Retorna todas as regras pertencentes ao módulo TFD.
-     */
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
+
     public function getAllRoles(): Collection
     {
         return Role::query()
@@ -29,9 +31,6 @@ class RoleService
             ->get();
     }
 
-    /**
-     * Retorna todas as permissões pertencentes ao módulo TFD.
-     */
     public function getAllPermissions(): Collection
     {
         return Permission::query()
@@ -39,14 +38,13 @@ class RoleService
             ->get();
     }
 
-    /**
-     * Cria uma nova regra com suas permissões selecionadas e padrão.
-     */
-    public function createRole(array $data): Role
+    public function createRole(array $data, ?Request $request = null): Role
     {
-        return DB::connection(self::DB_CONNECTION)->transaction(function () use ($data) {
+        $formattedName = $this->formatRoleName($data['name']);
+
+        $role = DB::connection(self::DB_CONNECTION)->transaction(function () use ($formattedName, $data) {
             $role = Role::on(self::DB_CONNECTION)->create([
-                'name' => $this->formatRoleName($data['name']),
+                'name' => $formattedName,
             ]);
 
             $permissions = $this->resolvePermissions($data['permissions'] ?? []);
@@ -54,42 +52,67 @@ class RoleService
 
             return $role;
         });
+
+        $this->auditService->log('createRole', [
+            'role_id'          => $role->id,
+            'role_name'        => $role->name,
+            'permission_ids'   => $role->permissions->pluck('id')->values()->all(),
+            'permission_names' => $role->permissions->pluck('name')->values()->all(),
+        ], $request);
+
+        return $role;
     }
 
-    /**
-     * Atualiza o nome e sincroniza as permissões de uma regra existente.
-     */
-    public function updateRole(Role $role, array $data): Role
+    public function updateRole(Role $role, array $data, ?Request $request = null): Role
     {
         $this->ensureBelongsToModule($role);
 
-        return DB::connection(self::DB_CONNECTION)->transaction(function () use ($role, $data) {
+        $previousName = $role->name;
+        $previousPermissions = $role->permissions->pluck('name')->values()->all();
+        $formattedName = $this->formatRoleName($data['name']);
+
+        DB::connection(self::DB_CONNECTION)->transaction(function () use ($role, $formattedName, $data) {
             $role->update([
-                'name' => $this->formatRoleName($data['name']),
+                'name' => $formattedName,
             ]);
 
             $permissions = $this->resolvePermissions($data['permissions'] ?? []);
             $role->syncPermissions($permissions);
-
-            return $role;
         });
+
+        $role->refresh()->load('permissions');
+
+        $this->auditService->log('updateRole', [
+            'role_id'              => $role->id,
+            'previous_role_name'   => $previousName,
+            'role_name'            => $role->name,
+            'previous_permissions' => $previousPermissions,
+            'permission_ids'       => $role->permissions->pluck('id')->values()->all(),
+            'permission_names'     => $role->permissions->pluck('name')->values()->all(),
+        ], $request);
+
+        return $role;
     }
 
-    /**
-     * Remove uma regra do sistema.
-     */
-    public function deleteRole(Role $role): void
+    public function deleteRole(Role $role, ?Request $request = null): void
     {
         $this->ensureBelongsToModule($role);
+
+        $roleId = $role->id;
+        $roleName = $role->name;
+        $permissionNames = $role->permissions->pluck('name')->values()->all();
 
         DB::connection(self::DB_CONNECTION)->transaction(function () use ($role) {
             $role->delete();
         });
+
+        $this->auditService->log('deleteRole', [
+            'role_id'          => $roleId,
+            'role_name'        => $roleName,
+            'permission_names' => $permissionNames,
+        ], $request);
     }
 
-    /**
-     * Garante que o nome da regra tenha exatamente um prefixo do módulo.
-     */
     private function formatRoleName(string $name): string
     {
         $cleanName = preg_replace('/^' . preg_quote(self::MODULE_PREFIX, '/') . '/i', '', trim($name));
@@ -97,19 +120,13 @@ class RoleService
         return self::MODULE_PREFIX . $cleanName;
     }
 
-    /**
-     * Impede alteração/exclusão de regras que não pertencem ao módulo TFD.
-     */
     private function ensureBelongsToModule(Role $role): void
     {
         if (!str_starts_with($role->name, self::MODULE_PREFIX)) {
-            throw new DomainException('A regra informada não pertence ao módulo TFD.');
+            throw new DomainException('A regra informada não pertence ao módulo.');
         }
     }
 
-    /**
-     * Mescla as permissões selecionadas (restritas ao módulo) com as permissões padrão.
-     */
     private function resolvePermissions(array $permissionIds): Collection
     {
         $selectedPermissions = Permission::query()

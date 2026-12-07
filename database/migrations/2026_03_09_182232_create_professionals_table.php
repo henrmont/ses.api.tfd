@@ -11,9 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('professionals', function (Blueprint $table) {
+        $authDatabase = config('database.connections.auth.database', 'ses.auth');
+
+        Schema::create('professionals', function (Blueprint $table) use ($authDatabase) {
             $table->id();
-            $table->foreignId('user_id');
+
+            // Em PostgreSQL, databases distintos (ses.tfd vs ses.auth) não suportam FK física cross-database.
+            // Mantemos o índice para performance e referência documental ao banco de auth.
+            $table->unsignedBigInteger('user_id')
+                ->index()
+                ->comment("Referência lógica a {$authDatabase}.public.users(id)");
+
             $table->string('name');
             $table->string('cns');
             $table->string('registration');

@@ -38,7 +38,7 @@ class UserController extends Controller
         $users = User::query()
             ->tfd()
             ->with(['roles', 'professional.types'])
-            ->where('email', '!=', 'admin@tfd.com')
+            ->where('email', '!=', 'admin.tfd@saude.mt.gov.br')
             ->latest('id')
             ->get();
 
