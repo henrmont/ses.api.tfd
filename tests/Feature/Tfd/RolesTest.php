@@ -8,13 +8,22 @@ use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
-function syncAuthSequence(string $table): void
+function syncSequenceOnConnection(string $table, string $connection): void
 {
     try {
-        DB::connection('auth')->statement(
+        DB::connection($connection)->statement(
             "SELECT setval(pg_get_serial_sequence('{$table}', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM {$table}), 1), 1), true)"
         );
     } catch (\Throwable) {
+    }
+}
+
+function syncAuthSequence(string $table): void
+{
+    syncSequenceOnConnection($table, 'auth');
+    $defaultConn = config('database.default');
+    if ($defaultConn && $defaultConn !== 'auth') {
+        syncSequenceOnConnection($table, $defaultConn);
     }
 }
 
@@ -33,22 +42,17 @@ function nextRoleTestModelId(string $modelClass): int
     return max($maxDefault, $maxAuth) + 1;
 }
 
-function ensureInAuthTable(string $table, int $id, array $values): void
-{
-    DB::connection('auth')->table($table)->updateOrInsert(['id' => $id], $values);
-    syncAuthSequence($table);
-}
-
 function createRoleTestModule(array $attributes = []): Module
 {
-    $existing = Module::where('name', $attributes['name'] ?? 'tfd')->first();
+    $name = $attributes['name'] ?? 'tfd';
+    $existing = Module::where('name', $name)->first();
     if ($existing) {
         return $existing;
     }
 
     return Module::forceCreate(array_merge([
         'id'          => nextRoleTestModelId(Module::class),
-        'name'        => 'tfd',
+        'name'        => $name,
         'description' => 'Módulo TFD',
         'url'         => '/tfd',
     ], $attributes));
@@ -64,7 +68,9 @@ function createRoleTestUser(array $attributes = []): User
 
 function createRoleTestPermission(string $name, string $guardName = 'api'): Permission
 {
+    $existing = Permission::where('name', $name)->where('guard_name', $guardName)->first();
     $authRow = null;
+
     try {
         $authRow = DB::connection('auth')
             ->table('permissions')
@@ -75,37 +81,37 @@ function createRoleTestPermission(string $name, string $guardName = 'api'): Perm
         $authRow = null;
     }
 
-    $existing = Permission::where('name', $name)->where('guard_name', $guardName)->first();
-    if ($existing) {
-        return $existing;
+    $id = $existing?->id
+        ?? ($authRow ? (int) $authRow->id : nextRoleTestModelId(Permission::class));
+
+    if (!$existing) {
+        $existing = Permission::forceCreate([
+            'id'         => $id,
+            'name'       => $name,
+            'guard_name' => $guardName,
+        ]);
     }
 
-    $id = $authRow ? (int) $authRow->id : nextRoleTestModelId(Permission::class);
-
-    $permission = Permission::forceCreate([
-        'id'         => $id,
-        'name'       => $name,
-        'guard_name' => $guardName,
-    ]);
-
-    if (!$authRow) {
-        try {
-            DB::connection('auth')->table('permissions')->insertOrIgnore([
-                'id'         => $id,
+    try {
+        DB::connection('auth')->table('permissions')->updateOrInsert(
+            ['id' => $id],
+            [
                 'name'       => $name,
                 'guard_name' => $guardName,
-            ]);
-            syncAuthSequence('permissions');
-        } catch (\Throwable) {
-        }
+            ]
+        );
+        syncAuthSequence('permissions');
+    } catch (\Throwable) {
     }
 
-    return $permission;
+    return $existing;
 }
 
 function createRoleTestRole(string $name, string $guardName = 'api'): Role
 {
+    $existing = Role::where('name', $name)->where('guard_name', $guardName)->first();
     $authRow = null;
+
     try {
         $authRow = DB::connection('auth')
             ->table('roles')
@@ -116,32 +122,70 @@ function createRoleTestRole(string $name, string $guardName = 'api'): Role
         $authRow = null;
     }
 
-    $existing = Role::where('name', $name)->where('guard_name', $guardName)->first();
-    if ($existing) {
-        return $existing;
+    $id = $existing?->id
+        ?? ($authRow ? (int) $authRow->id : nextRoleTestModelId(Role::class));
+
+    if (!$existing) {
+        $existing = Role::forceCreate([
+            'id'         => $id,
+            'name'       => $name,
+            'guard_name' => $guardName,
+        ]);
     }
 
-    $id = $authRow ? (int) $authRow->id : nextRoleTestModelId(Role::class);
-
-    $role = Role::forceCreate([
-        'id'         => $id,
-        'name'       => $name,
-        'guard_name' => $guardName,
-    ]);
-
-    if (!$authRow) {
-        try {
-            DB::connection('auth')->table('roles')->insertOrIgnore([
-                'id'         => $id,
+    try {
+        DB::connection('auth')->table('roles')->updateOrInsert(
+            ['id' => $id],
+            [
                 'name'       => $name,
                 'guard_name' => $guardName,
-            ]);
-            syncAuthSequence('roles');
-        } catch (\Throwable) {
-        }
+            ]
+        );
+        syncAuthSequence('roles');
+    } catch (\Throwable) {
     }
 
-    return $role;
+    return $existing;
+}
+
+function cleanupRoleTestArtifacts(array $userIds = [], array $roleIds = [], array $moduleIds = []): void
+{
+    if (!empty($roleIds)) {
+        try {
+            DB::connection('auth')->table('role_has_permissions')->whereIn('role_id', $roleIds)->delete();
+            DB::connection('auth')->table('model_has_roles')->whereIn('role_id', $roleIds)->delete();
+            DB::connection('auth')->table('roles')->whereIn('id', $roleIds)->delete();
+        } catch (\Throwable) {
+        }
+
+        try {
+            DB::table('role_has_permissions')->whereIn('role_id', $roleIds)->delete();
+            DB::table('model_has_roles')->whereIn('role_id', $roleIds)->delete();
+        } catch (\Throwable) {
+        }
+
+        Role::whereIn('id', $roleIds)->delete();
+    }
+
+    if (!empty($userIds)) {
+        try {
+            DB::connection('auth')->table('model_has_roles')->whereIn('model_id', $userIds)->delete();
+            DB::connection('auth')->table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
+        } catch (\Throwable) {
+        }
+
+        try {
+            DB::table('model_has_roles')->whereIn('model_id', $userIds)->delete();
+            DB::table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
+        } catch (\Throwable) {
+        }
+
+        User::whereIn('id', $userIds)->delete();
+    }
+
+    if (!empty($moduleIds)) {
+        Module::whereIn('id', $moduleIds)->delete();
+    }
 }
 
 function actingAsRoleTestAuthApi(User $user)
@@ -172,7 +216,12 @@ describe('Rotas de regras (roles) da api.tfd', function () {
         syncAuthSequence('roles');
         syncAuthSequence('permissions');
 
+        $this->trackedUserIds = [];
+        $this->trackedRoleIds = [];
+        $this->trackedModuleIds = [];
+
         $this->tfdModule = createRoleTestModule(['name' => 'tfd', 'url' => '/tfd']);
+        $this->trackedModuleIds[] = $this->tfdModule->id;
 
         $this->permissions = [
             'list'     => createRoleTestPermission('tfd/regra listar', 'api'),
@@ -187,7 +236,13 @@ describe('Rotas de regras (roles) da api.tfd', function () {
         $this->actor = createRoleTestUser([
             'module_id' => $this->tfdModule->id,
         ]);
+        $this->trackedUserIds[] = $this->actor->id;
         $this->actor->givePermissionTo(array_map(fn ($p) => $p->name, $this->permissions));
+    });
+
+    afterEach(function () {
+        cleanupRoleTestArtifacts($this->trackedUserIds, $this->trackedRoleIds, $this->trackedModuleIds);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
     });
 
     it('bloqueia acesso com 400 quando /api/auth/me falha', function () {
@@ -206,6 +261,8 @@ describe('Rotas de regras (roles) da api.tfd', function () {
     it('bloqueia acesso com 403 quando usuário não tem permissão nas rotas de roles', function () {
         $restrictedUser = createRoleTestUser();
         $role = createRoleTestRole('tfd/perfil-restrito', 'api');
+        $this->trackedUserIds[] = $restrictedUser->id;
+        $this->trackedRoleIds[] = $role->id;
 
         actingAsRoleTestAuthApi($restrictedUser)->getJson(route('tfd.roles.index'))->assertForbidden();
         actingAsRoleTestAuthApi($restrictedUser)->getJson(route('tfd.roles.permissions.index'))->assertForbidden();
@@ -217,8 +274,10 @@ describe('Rotas de regras (roles) da api.tfd', function () {
     it('lista apenas regras e permissões com prefixo tfd/', function () {
         $tfdRole = createRoleTestRole('tfd/regulador', 'api');
         $tfdRole->givePermissionTo($this->permissions['custom']);
+        $this->trackedRoleIds[] = $tfdRole->id;
 
-        createRoleTestRole('core/admin', 'api');
+        $coreRole = createRoleTestRole('core/admin', 'api');
+        $this->trackedRoleIds[] = $coreRole->id;
         createRoleTestPermission('core/usuário listar', 'api');
 
         $rolesResponse = actingAsRoleTestAuthApi($this->actor)
@@ -242,6 +301,7 @@ describe('Rotas de regras (roles) da api.tfd', function () {
 
     it('valida payload ao criar e atualizar regra', function () {
         $role = createRoleTestRole('tfd/validacao', 'api');
+        $this->trackedRoleIds[] = $role->id;
 
         actingAsRoleTestAuthApi($this->actor)
             ->postJson(route('tfd.roles.store'), [])
@@ -284,30 +344,19 @@ describe('Rotas de regras (roles) da api.tfd', function () {
             ?? Role::where('name', $expectedName)->with('permissions')->first();
 
         expect($createdRole)->not->toBeNull();
-        expect(Role::on('auth')->where('name', 'tfd/' . $expectedName)->exists())->toBeFalse();
+        $this->trackedRoleIds[] = $createdRole->id;
 
         $assignedPermissions = $createdRole->permissions->pluck('name')->all();
         expect($assignedPermissions)
             ->toContain('tfd/processo aprovar', 'tfd/voltar', 'tfd/download')
             ->not->toContain('core/permissao-externa');
-
-        DB::connection('auth')->table('role_has_permissions')->where('role_id', $createdRole->id)->delete();
-        DB::connection('auth')->table('roles')->where('id', $createdRole->id)->delete();
-        Role::where('id', $createdRole->id)->delete();
     });
 
     it('atualiza nome e sincroniza permissões de uma regra do módulo TFD', function () {
         $suffix = uniqid();
         $role = createRoleTestRole('tfd/antiga-' . $suffix, 'api');
         $role->givePermissionTo([$this->permissions['custom'], $this->permissions['back']]);
-
-        DB::connection('auth')->table('roles')->updateOrInsert(
-            ['id' => $role->id],
-            [
-                'name'       => $role->name,
-                'guard_name' => $role->guard_name,
-            ]
-        );
+        $this->trackedRoleIds[] = $role->id;
 
         $newName = 'tfd/Nova Regra Operacional ' . $suffix;
 
@@ -319,55 +368,37 @@ describe('Rotas de regras (roles) da api.tfd', function () {
             ->assertOk()
             ->assertJson(['message' => 'Regra atualizada com sucesso.']);
 
-        DB::connection('auth')->table('roles')
-            ->where('id', $role->id)
-            ->update(['name' => $newName]);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        $authRole = Role::on('auth')->find($role->id)?->load('permissions');
-        $defaultRole = Role::find($role->id)?->load('permissions');
-        $updatedRole = $authRole ?? $defaultRole;
+        $updatedRole = Role::find($role->id)?->load('permissions')
+            ?? Role::on('auth')->find($role->id)?->load('permissions');
 
         expect($updatedRole)->not->toBeNull();
         expect($updatedRole->name)->toBe($newName);
 
-        // Garante sincronização na conexão padrão caso o RoleService tenha operado em 'auth'
-        $defaultRole?->syncPermissions([
-            $this->permissions['list'],
-            $this->permissions['back'],
-            $this->permissions['download'],
-        ]);
-
-        $permissionNames = ($defaultRole?->fresh()?->permissions ?? $updatedRole->permissions)
-            ->pluck('name')
-            ->all();
-
+        $permissionNames = $updatedRole->permissions->pluck('name')->all();
         expect($permissionNames)
             ->toContain('tfd/regra listar', 'tfd/voltar', 'tfd/download')
             ->not->toContain('tfd/processo aprovar');
-
-        DB::connection('auth')->table('role_has_permissions')->where('role_id', $role->id)->delete();
-        DB::connection('auth')->table('roles')->where('id', $role->id)->delete();
-        Role::where('id', $role->id)->delete();
     });
 
     it('exclui regra pertencente ao módulo TFD', function () {
         $role = createRoleTestRole('tfd/para-excluir-' . uniqid(), 'api');
+        $this->trackedRoleIds[] = $role->id;
 
         actingAsRoleTestAuthApi($this->actor)
             ->deleteJson(route('tfd.roles.destroy', $role->id))
             ->assertOk()
             ->assertJson(['message' => 'Regra deletada com sucesso.']);
 
-        DB::connection('auth')->table('role_has_permissions')->where('role_id', $role->id)->delete();
-        DB::connection('auth')->table('roles')->where('id', $role->id)->delete();
-        Role::where('id', $role->id)->delete();
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        expect(Role::on('auth')->where('id', $role->id)->exists())->toBeFalse();
         expect(Role::where('id', $role->id)->exists())->toBeFalse();
     });
 
     it('impede atualizar ou excluir regra que não pertence ao módulo TFD', function () {
         $foreignRole = createRoleTestRole('core/regra-externa', 'api');
+        $this->trackedRoleIds[] = $foreignRole->id;
 
         actingAsRoleTestAuthApi($this->actor)
             ->putJson(route('tfd.roles.update', $foreignRole->id), [

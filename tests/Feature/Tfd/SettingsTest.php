@@ -36,14 +36,15 @@ function nextSettingTestModelId(string $modelClass): int
 
 function createSettingTestModule(array $attributes = []): Module
 {
-    $existing = Module::where('name', $attributes['name'] ?? 'tfd')->first();
+    $name = $attributes['name'] ?? 'tfd';
+    $existing = Module::where('name', $name)->first();
     if ($existing) {
         return $existing;
     }
 
     return Module::forceCreate(array_merge([
         'id'          => nextSettingTestModelId(Module::class),
-        'name'        => 'tfd',
+        'name'        => $name,
         'description' => 'Módulo TFD',
         'url'         => '/tfd',
     ], $attributes));
@@ -122,6 +123,34 @@ function createSettingBudgetAllocation(array $attributes = []): BudgetAllocation
     ], $attributes));
 }
 
+function cleanupSettingTestArtifacts(
+    array $userIds = [],
+    array $dailyCostIds = [],
+    array $budgetAllocationIds = [],
+    array $moduleIds = []
+): void {
+    if (!empty($dailyCostIds)) {
+        DailyCost::whereIn('id', $dailyCostIds)->delete();
+    }
+
+    if (!empty($budgetAllocationIds)) {
+        BudgetAllocation::whereIn('id', $budgetAllocationIds)->delete();
+    }
+
+    if (!empty($userIds)) {
+        try {
+            DB::connection('auth')->table('model_has_roles')->whereIn('model_id', $userIds)->delete();
+            DB::connection('auth')->table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
+        } catch (\Throwable) {
+        }
+        User::whereIn('id', $userIds)->delete();
+    }
+
+    if (!empty($moduleIds)) {
+        Module::whereIn('id', $moduleIds)->delete();
+    }
+}
+
 function actingAsSettingTestAuthApi(User $user)
 {
     Http::fake([
@@ -149,7 +178,13 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
         syncSettingAuthSequence('permissions');
 
+        $this->trackedUserIds = [];
+        $this->trackedDailyCostIds = [];
+        $this->trackedBudgetAllocationIds = [];
+        $this->trackedModuleIds = [];
+
         $this->tfdModule = createSettingTestModule(['name' => 'tfd', 'url' => '/tfd']);
+        $this->trackedModuleIds[] = $this->tfdModule->id;
 
         $this->permissions = [
             'list'   => createSettingTestPermission('tfd/configuração listar', 'api'),
@@ -159,10 +194,22 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
         $this->actor = createSettingTestUser([
             'module_id' => $this->tfdModule->id,
         ]);
+        $this->trackedUserIds[] = $this->actor->id;
+
         $this->actor->givePermissionTo([
             $this->permissions['list']->name,
             $this->permissions['update']->name,
         ]);
+    });
+
+    afterEach(function () {
+        cleanupSettingTestArtifacts(
+            $this->trackedUserIds,
+            $this->trackedDailyCostIds,
+            $this->trackedBudgetAllocationIds,
+            $this->trackedModuleIds
+        );
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
     });
 
     it('bloqueia acesso quando /api/auth/me falha', function () {
@@ -174,6 +221,8 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
 
         $dailyCost = createSettingDailyCost();
         $budgetAllocation = createSettingBudgetAllocation();
+        $this->trackedDailyCostIds[] = $dailyCost->id;
+        $this->trackedBudgetAllocationIds[] = $budgetAllocation->id;
 
         $this->withToken('invalid-token')
             ->getJson(route('settings.daily-costs.index'))
@@ -202,6 +251,10 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
         $dailyCost = createSettingDailyCost();
         $budgetAllocation = createSettingBudgetAllocation();
 
+        $this->trackedUserIds[] = $restrictedUser->id;
+        $this->trackedDailyCostIds[] = $dailyCost->id;
+        $this->trackedBudgetAllocationIds[] = $budgetAllocation->id;
+
         actingAsSettingTestAuthApi($restrictedUser)
             ->getJson(route('settings.daily-costs.index'))
             ->assertForbidden();
@@ -227,6 +280,8 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
     it('lista os custos de diárias ordenados por id', function () {
         $costA = createSettingDailyCost(['value' => 300.00]);
         $costB = createSettingDailyCost(['value' => 120.00]);
+        $this->trackedDailyCostIds[] = $costA->id;
+        $this->trackedDailyCostIds[] = $costB->id;
 
         [$lowerIdCost, $higherIdCost] = $costA->id < $costB->id
             ? [$costA, $costB]
@@ -247,6 +302,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
 
     it('valida payload ao atualizar custo de diária', function () {
         $dailyCost = createSettingDailyCost(['value' => 150.00]);
+        $this->trackedDailyCostIds[] = $dailyCost->id;
 
         actingAsSettingTestAuthApi($this->actor)
             ->patchJson(route('settings.daily-costs.update', $dailyCost), [])
@@ -266,6 +322,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
 
     it('atualiza o valor de um custo de diária com sucesso', function () {
         $dailyCost = createSettingDailyCost(['value' => 150.00]);
+        $this->trackedDailyCostIds[] = $dailyCost->id;
 
         actingAsSettingTestAuthApi($this->actor)
             ->patchJson(route('settings.daily-costs.update', $dailyCost), [
@@ -286,6 +343,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
             'nature_of_expenditure' => '339030',
             'source'                => '15001002',
         ]);
+        $this->trackedBudgetAllocationIds[] = $allocation->id;
 
         $response = actingAsSettingTestAuthApi($this->actor)
             ->getJson(route('settings.budget-allocation.index'))
@@ -300,6 +358,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
 
     it('valida payload obrigatório ao atualizar alocação orçamentária', function () {
         $allocation = createSettingBudgetAllocation();
+        $this->trackedBudgetAllocationIds[] = $allocation->id;
 
         actingAsSettingTestAuthApi($this->actor)
             ->patchJson(route('settings.budget-allocation.update', $allocation), [])
@@ -319,6 +378,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
             'nature_of_expenditure' => '339014',
             'source'                => '15000000',
         ]);
+        $this->trackedBudgetAllocationIds[] = $allocation->id;
 
         $payload = [
             'program'               => 'Programa TFD Atualizado',

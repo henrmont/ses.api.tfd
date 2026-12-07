@@ -3,10 +3,13 @@
 use App\Models\Module;
 use App\Models\Professional;
 use App\Models\User;
+use App\Models\UserModule;
+use App\Services\AuditService;
 use App\Services\UserService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -16,21 +19,27 @@ function nextModelId(string $modelClass): int
     return ((int) $modelClass::max('id')) + 1;
 }
 
-function nextTableId(string $table): int
+function nextTableId(string $table, string $connection = 'pgsql'): int
 {
-    return ((int) DB::table($table)->max('id')) + 1;
+    return ((int) DB::connection($connection)->table($table)->max('id')) + 1;
+}
+
+function userModuleConnection(): string
+{
+    return (new UserModule())->getConnectionName() ?: config('database.default');
 }
 
 function createTestModule(array $attributes = []): Module
 {
-    $existing = Module::where('name', $attributes['name'] ?? 'tfd')->first();
+    $name = $attributes['name'] ?? 'tfd';
+    $existing = Module::where('name', $name)->first();
     if ($existing) {
         return $existing;
     }
 
     return Module::forceCreate(array_merge([
         'id'          => nextModelId(Module::class),
-        'name'        => 'tfd',
+        'name'        => $name,
         'description' => 'Módulo TFD',
         'url'         => '/tfd',
     ], $attributes));
@@ -55,15 +64,35 @@ function createTestProfessional(array $attributes = []): Professional
     ], $attributes));
 }
 
-function createUserModuleLink(int $userId, int $moduleId, array $attributes = []): void
+function createUserModuleLink(User $user, Module $module, array $attributes = []): void
 {
-    DB::table('user_modules')->insert(array_merge([
-        'id'          => nextTableId('user_modules'),
-        'user_id'     => $userId,
-        'module_id'   => $moduleId,
+    $pivotAttributes = array_merge([
         'is_valid'    => true,
         'is_editable' => true,
-    ], $attributes));
+    ], $attributes);
+
+    $connName = userModuleConnection();
+
+    $existing = DB::connection($connName)
+        ->table('user_modules')
+        ->where('user_id', $user->id)
+        ->where('module_id', $module->id)
+        ->first();
+
+    if ($existing) {
+        DB::connection($connName)
+            ->table('user_modules')
+            ->where('id', $existing->id)
+            ->update($pivotAttributes);
+
+        return;
+    }
+
+    DB::connection($connName)->table('user_modules')->insert(array_merge([
+        'id'        => nextTableId('user_modules', $connName),
+        'user_id'   => $user->id,
+        'module_id' => $module->id,
+    ], $pivotAttributes));
 }
 
 function createTestPermission(string $name, string $guardName = 'api'): Permission
@@ -94,6 +123,31 @@ function createTestRole(string $name, string $guardName = 'api'): Role
     ]);
 }
 
+function cleanupTestArtifacts(array $userIds = [], array $moduleIds = []): void
+{
+    $connName = userModuleConnection();
+
+    if (!empty($userIds)) {
+        $professionalIds = Professional::whereIn('user_id', $userIds)->pluck('id');
+        if ($professionalIds->isNotEmpty()) {
+            DB::table('professional_types')->whereIn('professional_id', $professionalIds)->delete();
+            Professional::whereIn('id', $professionalIds)->delete();
+        }
+
+        DB::connection($connName)->table('user_modules')->whereIn('user_id', $userIds)->delete();
+        DB::connection('auth')->table('user_modules')->whereIn('user_id', $userIds)->delete();
+        DB::connection('auth')->table('model_has_roles')->whereIn('model_id', $userIds)->delete();
+        DB::connection('auth')->table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
+        User::whereIn('id', $userIds)->delete();
+    }
+
+    if (!empty($moduleIds)) {
+        DB::connection($connName)->table('user_modules')->whereIn('module_id', $moduleIds)->delete();
+        DB::connection('auth')->table('user_modules')->whereIn('module_id', $moduleIds)->delete();
+        Module::whereIn('id', $moduleIds)->delete();
+    }
+}
+
 function actingAsViaAuthApi(User $user)
 {
     Http::fake([
@@ -119,8 +173,15 @@ function actingAsViaAuthApi(User $user)
 describe('Rotas de usuários da api.tfd', function () {
     beforeEach(function () {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
+        app()->forgetInstance(UserService::class);
+
+        $this->trackedUserIds = [];
+        $this->trackedModuleIds = [];
 
         $this->tfdModule = createTestModule(['name' => 'tfd', 'url' => '/tfd']);
+        $this->trackedModuleIds[] = $this->tfdModule->id;
+
+        app()->bind(UserService::class, fn ($app) => new UserService($app->make(AuditService::class)));
 
         $this->permissions = [
             'list'     => createTestPermission('tfd/usuário listar', 'api'),
@@ -134,7 +195,16 @@ describe('Rotas de usuários da api.tfd', function () {
         $this->actor = createTestUser([
             'module_id' => $this->tfdModule->id,
         ]);
+        $this->trackedUserIds[] = $this->actor->id;
+        createUserModuleLink($this->actor, $this->tfdModule);
+
         $this->actor->givePermissionTo(array_map(fn ($p) => $p->name, $this->permissions));
+    });
+
+    afterEach(function () {
+        cleanupTestArtifacts($this->trackedUserIds, $this->trackedModuleIds);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        app()->forgetInstance(UserService::class);
     });
 
     it('bloqueia acesso com 400 quando /api/auth/me falha', function () {
@@ -153,6 +223,8 @@ describe('Rotas de usuários da api.tfd', function () {
     it('bloqueia acesso com 403 quando usuário autenticado não tem permissão', function () {
         $restrictedUser = createTestUser();
         $target = createTestUser();
+        $this->trackedUserIds[] = $restrictedUser->id;
+        $this->trackedUserIds[] = $target->id;
 
         actingAsViaAuthApi($restrictedUser)->getJson(route('users.index'))->assertForbidden();
         actingAsViaAuthApi($restrictedUser)->getJson(route('users.roles.index'))->assertForbidden();
@@ -189,12 +261,13 @@ describe('Rotas de usuários da api.tfd', function () {
             ]);
     });
 
-    it('lista usuários do módulo TFD excluindo admin@tfd.com e lista roles tfd*', function () {
+    it('lista usuários do módulo TFD excluindo admin e lista roles tfd*', function () {
         $tfdUser = createTestUser([
             'email'     => 'operador@tfd.com',
             'module_id' => $this->tfdModule->id,
         ]);
-        createUserModuleLink($tfdUser->id, $this->tfdModule->id);
+        $this->trackedUserIds[] = $tfdUser->id;
+        createUserModuleLink($tfdUser, $this->tfdModule);
         createTestProfessional([
             'user_id' => $tfdUser->id,
             'name'    => 'Operador TFD',
@@ -202,15 +275,17 @@ describe('Rotas de usuários da api.tfd', function () {
         ]);
 
         $adminUser = createTestUser([
-            'email'     => 'admin@tfd.com',
+            'email'     => 'admin.tfd@saude.mt.gov.br',
             'module_id' => $this->tfdModule->id,
         ]);
-        createUserModuleLink($adminUser->id, $this->tfdModule->id);
+        $this->trackedUserIds[] = $adminUser->id;
+        createUserModuleLink($adminUser, $this->tfdModule);
 
-        createTestUser([
+        $otherUser = createTestUser([
             'email'     => 'outro@modulo.com',
             'module_id' => null,
         ]);
+        $this->trackedUserIds[] = $otherUser->id;
 
         $usersResponse = actingAsViaAuthApi($this->actor)
             ->getJson(route('users.index'))
@@ -219,7 +294,7 @@ describe('Rotas de usuários da api.tfd', function () {
         $emails = collect($usersResponse->json())->pluck('email');
         expect($emails)
             ->toContain('operador@tfd.com')
-            ->not->toContain('admin@tfd.com')
+            ->not->toContain('admin.tfd@saude.mt.gov.br')
             ->not->toContain('outro@modulo.com');
 
         $tfdRole = createTestRole('tfd-auditor', 'api');
@@ -241,7 +316,8 @@ describe('Rotas de usuários da api.tfd', function () {
             'email'     => 'joao@saude.gov.br',
             'module_id' => $this->tfdModule->id,
         ]);
-        createUserModuleLink($existingUser->id, $this->tfdModule->id);
+        $this->trackedUserIds[] = $existingUser->id;
+        createUserModuleLink($existingUser, $this->tfdModule);
         createTestProfessional([
             'user_id' => $existingUser->id,
             'name'    => 'João Silva',
@@ -279,8 +355,11 @@ describe('Rotas de usuários da api.tfd', function () {
             ->assertUnprocessable();
     });
 
-    it('cria um novo usuário no módulo TFD com profissional e types', function () {
+    it('cria um novo usuário no módulo TFD com profissional, types e log de auditoria', function () {
+        Log::spy();
+
         $email = 'novo.profissional.' . uniqid() . '@saude.gov.br';
+        $expectedPassword = config('services.users.default_password', '3c0#54ud3#m7');
         $payload = [
             'email'                 => $email,
             'name'                  => 'Dr. Carlos Silva',
@@ -298,9 +377,11 @@ describe('Rotas de usuários da api.tfd', function () {
 
         $createdUser = DB::connection('auth')->table('users')->where('email', $email)->first();
         expect($createdUser)->not->toBeNull();
+        $this->trackedUserIds[] = $createdUser->id;
+
         expect($createdUser->module_id)->toBe($this->tfdModule->id);
         expect((bool) $createdUser->is_valid)->toBeTrue();
-        expect(Hash::check('12345678', $createdUser->password))->toBeTrue();
+        expect(Hash::check($expectedPassword, $createdUser->password))->toBeTrue();
 
         $this->assertDatabaseHas('professionals', [
             'user_id'               => $createdUser->id,
@@ -315,7 +396,11 @@ describe('Rotas de usuários da api.tfd', function () {
         expect($professional->types()->pluck('type')->all())
             ->toEqualCanonicalizing(['medico', 'regulador']);
 
-        DB::connection('auth')->table('users')->where('id', $createdUser->id)->delete();
+        Log::shouldHaveReceived('info')->withArgs(
+            fn (string $message, array $context) => str_contains($message, 'createUser')
+                && ($context['target_email'] ?? null) === $email
+                && array_key_exists('ip', $context)
+        )->once();
     });
 
     it('associa um usuário já existente ao módulo TFD sem duplicar na tabela users', function () {
@@ -324,6 +409,7 @@ describe('Rotas de usuários da api.tfd', function () {
             'is_valid'  => false,
             'module_id' => null,
         ]);
+        $this->trackedUserIds[] = $existingUser->id;
 
         actingAsViaAuthApi($this->actor)
             ->postJson(route('users.store'), [
@@ -346,6 +432,8 @@ describe('Rotas de usuários da api.tfd', function () {
 
     it('atualiza dados do profissional e substitui os types do usuário', function () {
         $targetUser = createTestUser(['module_id' => $this->tfdModule->id]);
+        $this->trackedUserIds[] = $targetUser->id;
+
         $professional = createTestProfessional([
             'user_id' => $targetUser->id,
             'name'    => 'Nome Antigo',
@@ -380,18 +468,21 @@ describe('Rotas de usuários da api.tfd', function () {
             'module_id' => $this->tfdModule->id,
             'is_valid'  => true,
         ]);
+        $this->trackedUserIds[] = $targetUser->id;
 
-        createUserModuleLink($targetUser->id, $this->tfdModule->id, [
+        createUserModuleLink($targetUser, $this->tfdModule, [
             'is_editable' => true,
             'is_valid'    => true,
         ]);
+
+        $connName = userModuleConnection();
 
         actingAsViaAuthApi($this->actor)
             ->patchJson(route('users.lock', $targetUser))
             ->assertOk()
             ->assertJson(['message' => 'Usuário travado com sucesso.']);
 
-        expect((bool) DB::table('user_modules')
+        expect((bool) DB::connection($connName)->table('user_modules')
             ->where('user_id', $targetUser->id)
             ->where('module_id', $this->tfdModule->id)
             ->value('is_editable'))->toBeFalse();
@@ -418,8 +509,9 @@ describe('Rotas de usuários da api.tfd', function () {
             'module_id' => $this->tfdModule->id,
             'is_valid'  => true,
         ]);
+        $this->trackedUserIds[] = $targetUser->id;
 
-        createUserModuleLink($targetUser->id, $this->tfdModule->id, [
+        createUserModuleLink($targetUser, $this->tfdModule, [
             'is_valid' => true,
         ]);
 
@@ -429,6 +521,8 @@ describe('Rotas de usuários da api.tfd', function () {
             'cns'     => '700000000000004',
         ]);
 
+        $connName = userModuleConnection();
+
         actingAsViaAuthApi($this->actor)
             ->deleteJson(route('users.destroy', $targetUser))
             ->assertOk()
@@ -437,7 +531,7 @@ describe('Rotas de usuários da api.tfd', function () {
         $this->assertDatabaseMissing('user_modules', [
             'user_id'   => $targetUser->id,
             'module_id' => $this->tfdModule->id,
-        ]);
+        ], $connName);
 
         $targetUser->refresh();
         expect($targetUser->module_id)->toBeNull();
@@ -446,6 +540,8 @@ describe('Rotas de usuários da api.tfd', function () {
 
     it('sincroniza roles do usuário aceitando array de IDs e objeto roles', function () {
         $targetUser = createTestUser(['module_id' => $this->tfdModule->id]);
+        $this->trackedUserIds[] = $targetUser->id;
+
         $roleA = createTestRole('tfd-perfil-a', 'api');
         $roleB = createTestRole('tfd-perfil-b', 'api');
 
@@ -471,6 +567,7 @@ describe('Rotas de usuários da api.tfd', function () {
 
     it('retorna 400 quando ocorre erro no UserService', function () {
         $targetUser = createTestUser(['module_id' => $this->tfdModule->id]);
+        $this->trackedUserIds[] = $targetUser->id;
 
         actingAsViaAuthApi($this->actor);
 
