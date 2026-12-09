@@ -11,16 +11,29 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('patient_infos', function (Blueprint $table) {
+        $coreDatabase = config('database.connections.core.database', 'ses.core');
+        $storageDatabase = config('database.connections.storage.database', 'ses.storage');
+
+        Schema::create('patient_infos', function (Blueprint $table) use ($coreDatabase, $storageDatabase) {
             $table->id();
-            $table->foreignId('patient_id');
+
+            // Em PostgreSQL, databases distintos não suportam FK física cross-database.
+            // Mantemos o índice para performance e referência documental ao banco core e storage.
+            $table->unsignedBigInteger('patient_id')
+                ->index()
+                ->comment("Referência lógica a {$coreDatabase}.public.patients(id)");
+
             $table->string('observation')->nullable();
             $table->integer('control_number')->nullable();
             $table->string('sigadoc')->nullable();
-            $table->foreignId('file_sigadoc_id')->nullable();
+
+            $table->unsignedBigInteger('file_sigadoc_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$storageDatabase}.public.archives(id)");
+
             $table->softDeletes();
-            $table->timestamp('created_at')->useCurrent();
-            $table->timestamp('updated_at')->useCurrent()->useCurrentOnUpdate();
+            $table->timestamps();
         });
     }
 

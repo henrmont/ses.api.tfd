@@ -18,7 +18,7 @@ class PatientRequestController extends Controller
     use AuthorizesRequests;
 
     public function __construct(
-        protected PatientRequestService $patientRequestService
+        private readonly PatientRequestService $patientRequestService
     ) {}
 
     /*
@@ -275,34 +275,11 @@ class PatientRequestController extends Controller
     {
         $this->authorize('tfd/solicitação listar');
 
-        $baseQuery = fn () => Professional::query()
-            ->with('user');
-
-        $medicalProfessionals = $baseQuery()
-            ->withCount('patientMedicalRequests as requests_count')
-            ->whereHas('types', fn ($q) => $q->where('type', 'Médico'))
-            ->get();
-
-        $socialProfessionals = $baseQuery()
-            ->withCount('patientSocialRequests as requests_count')
-            ->whereHas('types', fn ($q) => $q->where('type', 'Assistente Social'))
-            ->get();
-
-        $travelProfessionals = $baseQuery()
-            ->withCount('patientTravelRequests as requests_count')
-            ->whereHas('types', fn ($q) => $q->where('type', 'Passagem'))
-            ->get();
-
-        $costAssistanceProfessionals = $baseQuery()
-            ->withCount('patientCostAssistanceRequests as requests_count')
-            ->whereHas('types', fn ($q) => $q->where('type', 'Ajuda de Custo'))
-            ->get();
-
         return response()->json([
-            'medical_professionals'         => $medicalProfessionals,
-            'social_professionals'          => $socialProfessionals,
-            'travel_professionals'          => $travelProfessionals,
-            'cost_assistance_professionals' => $costAssistanceProfessionals,
+            'medical_professionals'         => $this->professionalsByType('Médico', 'patientMedicalRequests'),
+            'social_professionals'          => $this->professionalsByType('Assistente Social', 'patientSocialRequests'),
+            'travel_professionals'          => $this->professionalsByType('Passagem', 'patientTravelRequests'),
+            'cost_assistance_professionals' => $this->professionalsByType('Ajuda de Custo', 'patientCostAssistanceRequests'),
         ], JsonResponse::HTTP_OK);
     }
 
@@ -311,6 +288,18 @@ class PatientRequestController extends Controller
     | Auxiliares Internos
     |--------------------------------------------------------------------------
     */
+
+    /**
+     * Busca profissionais de um tipo com contagem de solicitações do relacionamento informado.
+     */
+    private function professionalsByType(string $type, string $countRelation)
+    {
+        return Professional::query()
+            ->with('user')
+            ->withCount("{$countRelation} as requests_count")
+            ->whereHas('types', fn (Builder $query) => $query->where('type', $type))
+            ->get();
+    }
 
     /**
      * Query base com relacionamentos padrão das solicitações.

@@ -11,11 +11,25 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('reports', function (Blueprint $table) {
+        $coreDatabase = config('database.connections.core.database', 'ses.core');
+        $datasusDatabase = env('FDW_DATASUS_TEST_DB', env('FDW_DATASUS_DATABASE', 'ses.datasus'));
+
+        Schema::create('reports', function (Blueprint $table) use ($coreDatabase, $datasusDatabase) {
             $table->id();
-            $table->foreignId('patient_care_id');
+
+            // Em PostgreSQL, databases distintos não suportam FK física cross-database.
+            // Mantemos o índice para performance e referência documental ao banco core.
+            $table->unsignedBigInteger('patient_care_id')
+                ->index()
+                ->comment("Referência lógica a {$coreDatabase}.public.patient_cares(id)");
+
             $table->string('protocol');
-            $table->foreignId('cid_id');
+
+            // Referência lógica ao banco datasus (FDW), sem FK física.
+            $table->unsignedBigInteger('cid_id')
+                ->index()
+                ->comment("Referência lógica a {$datasusDatabase}.public.cids(id)");
+
             $table->string('specialty')->nullable();
             $table->boolean('lawsuit')->default(false);
             $table->text('diagnosis');

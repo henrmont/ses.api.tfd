@@ -11,12 +11,26 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('escorts', function (Blueprint $table) {
+        $storageDatabase = config('database.connections.storage.database', 'ses.storage');
+
+        Schema::create('escorts', function (Blueprint $table) use ($storageDatabase) {
             $table->id();
             $table->string('cns')->unique();
-            $table->foreignId('file_cns_id')->nullable();
+
+            // Em PostgreSQL, databases distintos não suportam FK física cross-database.
+            // Mantemos o índice para performance e referência documental ao banco de storage.
+            $table->unsignedBigInteger('file_cns_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$storageDatabase}.public.archives(id)");
+
             $table->string('document')->unique();
-            $table->foreignId('file_document_id')->nullable();
+
+            $table->unsignedBigInteger('file_document_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$storageDatabase}.public.archives(id)");
+
             $table->string('name');
             $table->string('relation')->nullable();
             $table->timestamp('birth_date')->nullable();
@@ -24,7 +38,12 @@ return new class extends Migration
             $table->boolean('is_same_address')->default(false);
             $table->string('cep');
             $table->string('address');
-            $table->foreignId('file_address_id')->nullable();
+
+            $table->unsignedBigInteger('file_address_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$storageDatabase}.public.archives(id)");
+
             $table->string('number');
             $table->string('complement')->nullable();
             $table->string('neighborhood');

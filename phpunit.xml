@@ -24,16 +24,62 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
+
+        <env name="AUTH_URL" value="http://127.0.0.1:8001"/>
+
         <env name="DB_CONNECTION" value="pgsql"/>
         <env name="DB_HOST" value="127.0.0.1"/>
         <env name="DB_PORT" value="5432"/>
         <env name="DB_DATABASE" value="test.ses.tfd"/>
-        <env name="FDW_AUTH_TEST_DB" value="test.ses.auth"/>
-        <env name="FDW_CORE_TEST_DB" value="test.ses.core"/>
-        <env name="FDW_STORAGE_TEST_DB" value="test.ses.storage"/>
-        <env name="FDW_DATASUS_TEST_DB" value="test.ses.datasus"/>
         <env name="DB_USERNAME" value="postgres"/>
         <env name="DB_PASSWORD" value="postgres"/>
+
+        <env name="DB_AUTH_HOST" value="127.0.0.1"/>
+        <env name="DB_AUTH_PORT" value="5432"/>
+        <env name="DB_AUTH_DATABASE" value="test.ses.auth"/>
+        <env name="DB_AUTH_USERNAME" value="postgres"/>
+        <env name="DB_AUTH_PASSWORD" value="postgres"/>
+
+        <env name="DB_CORE_HOST" value="127.0.0.1"/>
+        <env name="DB_CORE_PORT" value="5432"/>
+        <env name="DB_CORE_DATABASE" value="test.ses.core"/>
+        <env name="DB_CORE_USERNAME" value="postgres"/>
+        <env name="DB_CORE_PASSWORD" value="postgres"/>
+
+        <env name="DB_STORAGE_HOST" value="127.0.0.1"/>
+        <env name="DB_STORAGE_PORT" value="5432"/>
+        <env name="DB_STORAGE_DATABASE" value="test.ses.storage"/>
+        <env name="DB_STORAGE_USERNAME" value="postgres"/>
+        <env name="DB_STORAGE_PASSWORD" value="postgres"/>
+
+        <env name="FDW_AUTH_HOST" value="127.0.0.1"/>
+        <env name="FDW_AUTH_PORT" value="5432"/>
+        <env name="FDW_AUTH_DATABASE" value="test.ses.auth"/>
+        <env name="FDW_AUTH_TEST_DB" value="test.ses.auth"/>
+        <env name="FDW_AUTH_USERNAME" value="postgres"/>
+        <env name="FDW_AUTH_PASSWORD" value="postgres"/>
+
+        <env name="FDW_CORE_HOST" value="127.0.0.1"/>
+        <env name="FDW_CORE_PORT" value="5432"/>
+        <env name="FDW_CORE_DATABASE" value="test.ses.core"/>
+        <env name="FDW_CORE_TEST_DB" value="test.ses.core"/>
+        <env name="FDW_CORE_USERNAME" value="postgres"/>
+        <env name="FDW_CORE_PASSWORD" value="postgres"/>
+
+        <env name="FDW_DATASUS_HOST" value="127.0.0.1"/>
+        <env name="FDW_DATASUS_PORT" value="5432"/>
+        <env name="FDW_DATASUS_DATABASE" value="test.ses.datasus"/>
+        <env name="FDW_DATASUS_TEST_DB" value="test.ses.datasus"/>
+        <env name="FDW_DATASUS_USERNAME" value="postgres"/>
+        <env name="FDW_DATASUS_PASSWORD" value="postgres"/>
+
+        <env name="FDW_STORAGE_HOST" value="127.0.0.1"/>
+        <env name="FDW_STORAGE_PORT" value="5432"/>
+        <env name="FDW_STORAGE_DATABASE" value="test.ses.storage"/>
+        <env name="FDW_STORAGE_TEST_DB" value="test.ses.storage"/>
+        <env name="FDW_STORAGE_USERNAME" value="postgres"/>
+        <env name="FDW_STORAGE_PASSWORD" value="postgres"/>
+
         <env name="JWT_SECRET" value="testing-jwt-secret-key-at-least-32-chars-long"/>
         <env name="JWT_ALGO" value="HS256"/>
     </php>

@@ -11,10 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('patient_request_attachments', function (Blueprint $table) {
+        $storageDatabase = config('database.connections.storage.database', 'ses.storage');
+
+        Schema::create('patient_request_attachments', function (Blueprint $table) use ($storageDatabase) {
             $table->id();
             $table->foreignId('patient_request_id');
-            $table->foreignId('archive_id')->nullable();
+
+            // Em PostgreSQL, databases distintos não suportam FK física cross-database.
+            // Mantemos o índice para performance e referência documental ao banco de storage.
+            $table->unsignedBigInteger('archive_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$storageDatabase}.public.archives(id)");
+
             $table->string('name');
             $table->softDeletes();
             $table->timestamps();

@@ -9,29 +9,19 @@ use Illuminate\Support\Facades\Http;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 
-function syncSettingAuthSequence(string $table): void
-{
-    try {
-        DB::connection('auth')->statement(
-            "SELECT setval(pg_get_serial_sequence('{$table}', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM {$table}), 1), 1), true)"
-        );
-    } catch (\Throwable) {
-    }
-}
-
 function nextSettingTestModelId(string $modelClass): int
 {
-    $maxDefault = (int) $modelClass::max('id');
-    $maxAuth = 0;
+    static $seq = 3000;
+    $seq++;
 
+    $maxDefault = 0;
     try {
-        $table = (new $modelClass())->getTable();
-        $maxAuth = (int) DB::connection('auth')->table($table)->max('id');
+        $maxDefault = (int) $modelClass::max('id');
     } catch (\Throwable) {
-        $maxAuth = 0;
+        $maxDefault = 0;
     }
 
-    return max($maxDefault, $maxAuth) + 1;
+    return max($seq, $maxDefault + 1);
 }
 
 function createSettingTestModule(array $attributes = []): Module
@@ -58,42 +48,25 @@ function createSettingTestUser(array $attributes = []): User
     ], $attributes));
 }
 
-function createSettingTestPermission(string $name, string $guardName = 'api'): Permission
+function createSettingTestPermission(string $name, string $guardName = 'api', ?array &$trackedPermissionIds = null): Permission
 {
-    $authRow = null;
-    try {
-        $authRow = DB::connection('auth')
-            ->table('permissions')
-            ->where('name', $name)
-            ->where('guard_name', $guardName)
-            ->first();
-    } catch (\Throwable) {
-        $authRow = null;
-    }
-
     $existing = Permission::where('name', $name)->where('guard_name', $guardName)->first();
+
     if ($existing) {
+        if (is_array($trackedPermissionIds)) {
+            $trackedPermissionIds[] = $existing->id;
+        }
         return $existing;
     }
 
-    $id = $authRow ? (int) $authRow->id : nextSettingTestModelId(Permission::class);
-
     $permission = Permission::forceCreate([
-        'id'         => $id,
+        'id'         => nextSettingTestModelId(Permission::class),
         'name'       => $name,
         'guard_name' => $guardName,
     ]);
 
-    if (!$authRow) {
-        try {
-            DB::connection('auth')->table('permissions')->insertOrIgnore([
-                'id'         => $id,
-                'name'       => $name,
-                'guard_name' => $guardName,
-            ]);
-            syncSettingAuthSequence('permissions');
-        } catch (\Throwable) {
-        }
+    if (is_array($trackedPermissionIds)) {
+        $trackedPermissionIds[] = $permission->id;
     }
 
     return $permission;
@@ -127,6 +100,7 @@ function cleanupSettingTestArtifacts(
     array $userIds = [],
     array $dailyCostIds = [],
     array $budgetAllocationIds = [],
+    array $permissionIds = [],
     array $moduleIds = []
 ): void {
     if (!empty($dailyCostIds)) {
@@ -137,10 +111,19 @@ function cleanupSettingTestArtifacts(
         BudgetAllocation::whereIn('id', $budgetAllocationIds)->delete();
     }
 
+    if (!empty($permissionIds)) {
+        try {
+            DB::table('role_has_permissions')->whereIn('permission_id', $permissionIds)->delete();
+            DB::table('model_has_permissions')->whereIn('permission_id', $permissionIds)->delete();
+        } catch (\Throwable) {
+        }
+        Permission::whereIn('id', $permissionIds)->delete();
+    }
+
     if (!empty($userIds)) {
         try {
-            DB::connection('auth')->table('model_has_roles')->whereIn('model_id', $userIds)->delete();
-            DB::connection('auth')->table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
+            DB::table('model_has_roles')->whereIn('model_id', $userIds)->delete();
+            DB::table('model_has_permissions')->whereIn('model_id', $userIds)->delete();
         } catch (\Throwable) {
         }
         User::whereIn('id', $userIds)->delete();
@@ -176,19 +159,19 @@ function actingAsSettingTestAuthApi(User $user)
 describe('Rotas de configurações (settings) da api.tfd', function () {
     beforeEach(function () {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
-        syncSettingAuthSequence('permissions');
 
         $this->trackedUserIds = [];
         $this->trackedDailyCostIds = [];
         $this->trackedBudgetAllocationIds = [];
+        $this->trackedPermissionIds = [];
         $this->trackedModuleIds = [];
 
         $this->tfdModule = createSettingTestModule(['name' => 'tfd', 'url' => '/tfd']);
         $this->trackedModuleIds[] = $this->tfdModule->id;
 
         $this->permissions = [
-            'list'   => createSettingTestPermission('tfd/configuração listar', 'api'),
-            'update' => createSettingTestPermission('tfd/configuração atualizar', 'api'),
+            'list'   => createSettingTestPermission('tfd/configuração listar', 'api', $this->trackedPermissionIds),
+            'update' => createSettingTestPermission('tfd/configuração atualizar', 'api', $this->trackedPermissionIds),
         ];
 
         $this->actor = createSettingTestUser([
@@ -207,6 +190,7 @@ describe('Rotas de configurações (settings) da api.tfd', function () {
             $this->trackedUserIds,
             $this->trackedDailyCostIds,
             $this->trackedBudgetAllocationIds,
+            $this->trackedPermissionIds,
             $this->trackedModuleIds
         );
         app(PermissionRegistrar::class)->forgetCachedPermissions();

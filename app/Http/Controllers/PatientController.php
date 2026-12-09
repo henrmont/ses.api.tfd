@@ -67,7 +67,7 @@ class PatientController extends Controller
     }
 
     /**
-     * Atualizar dados completos de um paciente/atendimento.
+     * Atualizar dados completos de um paciente/atendimento (PUT).
      */
     public function updatePatient(PatientCare $patient_care, Request $request): JsonResponse
     {
@@ -316,7 +316,7 @@ class PatientController extends Controller
             $cleanCns = preg_replace('/\D/', '', (string) $request->query('cns'));
 
             $patient = Patient::query()
-                ->withExists(['patientCares as exists_in_tfd' => fn($q) => $q->tfd()])
+                ->withExists(['patientCares as exists_in_tfd' => fn ($q) => $q->tfd()])
                 ->where('cns', $cleanCns)
                 ->first();
 
@@ -327,7 +327,7 @@ class PatientController extends Controller
             $cleanDocument = preg_replace('/\D/', '', (string) $request->query('document'));
 
             $patient = Patient::query()
-                ->withExists(['patientCares as exists_in_tfd' => fn($q) => $q->tfd()])
+                ->withExists(['patientCares as exists_in_tfd' => fn ($q) => $q->tfd()])
                 ->where('document', $cleanDocument)
                 ->first();
 

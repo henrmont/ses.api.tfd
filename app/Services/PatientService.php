@@ -22,40 +22,56 @@ use Illuminate\Support\Facades\Log;
 
 class PatientService
 {
-    /**
-     * Conexão com o banco padrão (TFD).
-     */
+    private const MODULE_NAME = 'tfd';
+    private const CORE_CONNECTION = 'core';
+    private const STORAGE_CONNECTION = 'storage';
+
+    private const PATIENT_FILE_MAP = [
+        'file_cns'        => 'file_cns_id',
+        'file_document'   => 'file_document_id',
+        'file_deficiency' => 'file_deficiency_id',
+        'file_address'    => 'file_address_id',
+    ];
+
+    private const PATIENT_INFO_FILE_MAP = [
+        'file_sigadoc' => 'file_sigadoc_id',
+    ];
+
+    private const ESCORT_FILE_MAP = [
+        'file_cns'      => 'file_cns_id',
+        'file_document' => 'file_document_id',
+        'file_address'  => 'file_address_id',
+    ];
+
+    private const PATIENT_INFO_FIELDS = [
+        'observation',
+        'control_number',
+        'sigadoc',
+    ];
+
+    protected ?Module $module;
+
+    public function __construct(
+        protected AuditService $auditService
+    ) {
+        $this->module = Module::where('name', self::MODULE_NAME)->first();
+    }
+
     private function tfd(): Connection
     {
         return DB::connection();
     }
 
-    /**
-     * Conexão com o banco Core.
-     */
     private function core(): Connection
     {
-        return DB::connection('core');
+        return DB::connection(self::CORE_CONNECTION);
     }
 
-    /**
-     * Conexão com o banco Storage.
-     */
     private function storage(): Connection
     {
-        return DB::connection('storage');
+        return DB::connection(self::STORAGE_CONNECTION);
     }
 
-    protected ?Module $module;
-
-    public function __construct()
-    {
-        $this->module = Module::where('name', 'tfd')->first();
-    }
-
-    /**
-     * Calcular o saldo referente aos custos e prestação de contas do atendimento.
-     */
     public function calcBalance(PatientCare $patient_care): JsonResponse
     {
         try {
@@ -80,15 +96,17 @@ class PatientService
 
             return response()->json($balance, JsonResponse::HTTP_OK);
         } catch (Exception $e) {
-            Log::error('Erro ao calcular saldo do paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao calcular saldo do paciente: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Criar um novo paciente e seu atendimento (PatientCare).
-     */
     public function createPatient(Request $request): JsonResponse
     {
         try {
@@ -98,7 +116,7 @@ class PatientService
 
             $patientPayload = $this->getPatientPayload($request);
 
-            $patient = Patient::on('core')
+            $patient = Patient::on(self::CORE_CONNECTION)
                 ->where(function ($query) use ($patientPayload) {
                     if (!empty($patientPayload['cns'])) {
                         $query->where('cns', $patientPayload['cns']);
@@ -114,10 +132,10 @@ class PatientService
                 $patientId = $patient->id;
             } else {
                 $patientId = $this->core()->table('patients')->insertGetId($patientPayload);
-                $patient = Patient::on('core')->findOrFail($patientId);
+                $patient = Patient::on(self::CORE_CONNECTION)->findOrFail($patientId);
             }
 
-            $this->core()
+            $patientCareId = $this->core()
                 ->table('patient_cares')
                 ->insertGetId([
                     'patient_id' => $patientId,
@@ -125,25 +143,25 @@ class PatientService
                     'user_id'    => auth()->user()->id,
                 ]);
 
-            $this->processFileAttachments($patient, $request, [
-                'file_cns'        => 'file_cns_id',
-                'file_document'   => 'file_document_id',
-                'file_deficiency' => 'file_deficiency_id',
-                'file_address'    => 'file_address_id',
-            ]);
+            $this->processFileAttachments($patient, $request, self::PATIENT_FILE_MAP);
 
             $patientInfo = PatientInfo::query()->updateOrCreate(
                 ['patient_id' => $patientId],
-                $request->only(['observation', 'control_number', 'sigadoc'])
+                $request->only(self::PATIENT_INFO_FIELDS)
             );
 
-            $this->processFileAttachments($patientInfo, $request, [
-                'file_sigadoc' => 'file_sigadoc_id',
-            ]);
+            $this->processFileAttachments($patientInfo, $request, self::PATIENT_INFO_FILE_MAP);
 
             $this->tfd()->commit();
             $this->core()->commit();
             $this->storage()->commit();
+
+            $this->auditService->log('createPatient', [
+                'patient_care_id' => $patientCareId,
+                'patient_id'      => $patientId,
+                'cns'             => $patientPayload['cns'] ?? null,
+                'document'        => $patientPayload['document'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Paciente cadastrado com sucesso.'], JsonResponse::HTTP_CREATED);
         } catch (Exception $e) {
@@ -151,15 +169,16 @@ class PatientService
             $this->core()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao cadastrar paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao cadastrar paciente: ' . $e->getMessage(), [
+                'actor_id' => auth()->id(),
+                'ip'       => $request->ip(),
+                'trace'    => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Atualizar dados cadastrais e anexos do paciente/atendimento.
-     */
     public function updatePatient(PatientCare $patient_care, Request $request): JsonResponse
     {
         try {
@@ -168,27 +187,28 @@ class PatientService
             $this->storage()->beginTransaction();
 
             $patient = $patient_care->patient;
-            $patient->update($this->getPatientPayload($request));
+            $patientPayload = $this->getPatientPayload($request);
+            $patient->update($patientPayload);
 
-            $this->processFileAttachments($patient, $request, [
-                'file_cns'        => 'file_cns_id',
-                'file_document'   => 'file_document_id',
-                'file_deficiency' => 'file_deficiency_id',
-                'file_address'    => 'file_address_id',
-            ]);
+            $this->processFileAttachments($patient, $request, self::PATIENT_FILE_MAP);
 
             $patientInfo = PatientInfo::query()->updateOrCreate(
                 ['patient_id' => $patient->id],
-                $request->only(['observation', 'control_number', 'sigadoc'])
+                $request->only(self::PATIENT_INFO_FIELDS)
             );
 
-            $this->processFileAttachments($patientInfo, $request, [
-                'file_sigadoc' => 'file_sigadoc_id',
-            ]);
+            $this->processFileAttachments($patientInfo, $request, self::PATIENT_INFO_FILE_MAP);
 
             $this->tfd()->commit();
             $this->core()->commit();
             $this->storage()->commit();
+
+            $this->auditService->log('updatePatient', [
+                'patient_care_id' => $patient_care->id,
+                'patient_id'      => $patient->id,
+                'cns'             => $patientPayload['cns'] ?? null,
+                'document'        => $patientPayload['document'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Paciente atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
@@ -196,15 +216,17 @@ class PatientService
             $this->core()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao atualizar paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao atualizar paciente: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => $request->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Arquivar atendimento do paciente.
-     */
     public function archivePatient(PatientCare $patient_care): JsonResponse
     {
         try {
@@ -212,102 +234,155 @@ class PatientService
             $patient_care->update(['is_archived' => true]);
             $this->core()->commit();
 
+            $this->auditService->log('archivePatient', [
+                'patient_care_id' => $patient_care->id,
+                'patient_id'      => $patient_care->patient_id,
+                'is_archived'     => true,
+            ]);
+
             return response()->json(['message' => 'Paciente arquivado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->core()->rollBack();
-            Log::error('Erro ao arquivar paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao arquivar paciente: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Retirar atendimento do arquivo e atribuir ao usuário autenticado.
-     */
     public function movePatientFromArchive(PatientCare $patient_care): JsonResponse
     {
         try {
             $this->core()->beginTransaction();
+            $previousUserId = $patient_care->user_id;
+
             $patient_care->update([
                 'is_archived'  => false,
                 'user_id'      => auth()->user()->id,
                 'back_to_user' => 'Retirou do arquivo',
             ]);
+
             $this->core()->commit();
+
+            $this->auditService->log('movePatientFromArchive', [
+                'patient_care_id'  => $patient_care->id,
+                'patient_id'       => $patient_care->patient_id,
+                'previous_user_id' => $previousUserId,
+                'new_user_id'      => auth()->id(),
+                'is_archived'      => false,
+            ]);
 
             return response()->json(['message' => 'Paciente transferido para sua caixa.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->core()->rollBack();
-            Log::error('Erro ao transferir paciente do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao transferir paciente do arquivo: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Transferir atendimento do setor "Outros" para a caixa do usuário autenticado.
-     */
     public function movePatientFromOthers(PatientCare $patient_care): JsonResponse
     {
         try {
             $this->core()->beginTransaction();
+            $previousUserId = $patient_care->user_id;
+
             $patient_care->update([
                 'user_id' => auth()->user()->id,
             ]);
+
             $this->core()->commit();
+
+            $this->auditService->log('movePatientFromOthers', [
+                'patient_care_id'  => $patient_care->id,
+                'patient_id'       => $patient_care->patient_id,
+                'previous_user_id' => $previousUserId,
+                'new_user_id'      => auth()->id(),
+            ]);
 
             return response()->json(['message' => 'Paciente transferido para sua caixa.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->core()->rollBack();
-            Log::error('Erro ao transferir paciente do setor outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao transferir paciente do setor outros: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Alternar validação do atendimento do paciente.
-     */
     public function validatePatient(PatientCare $patient_care): JsonResponse
     {
         try {
             $this->core()->beginTransaction();
-            $patient_care->update(['is_valid' => !$patient_care->is_valid]);
+            $previousValid = (bool) $patient_care->is_valid;
+            $nextValid = !$previousValid;
+            $patient_care->update(['is_valid' => $nextValid]);
             $this->core()->commit();
 
-            $statusText = $patient_care->is_valid ? 'validado' : 'invalidado';
+            $this->auditService->log('validatePatient', [
+                'patient_care_id' => $patient_care->id,
+                'patient_id'      => $patient_care->patient_id,
+                'previous_valid'  => $previousValid,
+                'next_valid'      => $nextValid,
+            ]);
+
+            $statusText = $nextValid ? 'validado' : 'invalidado';
 
             return response()->json(['message' => "Paciente {$statusText} com sucesso."], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->core()->rollBack();
-            Log::error('Erro ao validar paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao validar paciente: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Finalizar retorno de parecer do paciente.
-     */
     public function finishBackPatient(PatientCare $patient_care): JsonResponse
     {
         try {
             $this->core()->beginTransaction();
+            $previousBackToUser = $patient_care->back_to_user;
             $patient_care->update(['back_to_user' => null]);
             $this->core()->commit();
+
+            $this->auditService->log('finishBackPatient', [
+                'patient_care_id'       => $patient_care->id,
+                'patient_id'            => $patient_care->patient_id,
+                'previous_back_to_user' => $previousBackToUser,
+            ]);
 
             return response()->json(['message' => 'Retorno finalizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->core()->rollBack();
-            Log::error('Erro ao finalizar retorno do paciente: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao finalizar retorno do paciente: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => request()->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Cadastrar e vincular um acompanhante ao atendimento.
-     */
     public function createEscort(PatientCare $patient_care, Request $request): JsonResponse
     {
         try {
@@ -336,140 +411,190 @@ class PatientService
                 $escort = $patient_care->escorts()->create($escortPayload);
             }
 
-            $this->processFileAttachments($escort, $request, [
-                'file_cns'      => 'file_cns_id',
-                'file_document' => 'file_document_id',
-                'file_address'  => 'file_address_id',
-            ]);
+            $this->processFileAttachments($escort, $request, self::ESCORT_FILE_MAP);
 
             $this->tfd()->commit();
             $this->storage()->commit();
+
+            $this->auditService->log('createEscort', [
+                'patient_care_id' => $patient_care->id,
+                'escort_id'       => $escort->id,
+                'cns'             => $escortPayload['cns'] ?? null,
+                'document'        => $escortPayload['document'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Acompanhante criado com sucesso.'], JsonResponse::HTTP_CREATED);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao criar acompanhante: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao criar acompanhante: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => $request->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Atualizar dados e anexos do acompanhante.
-     */
     public function updateEscort(Escort $escort, Request $request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
             $this->storage()->beginTransaction();
 
-            $escort->update($this->getEscortPayload($request));
+            $escortPayload = $this->getEscortPayload($request);
+            $escort->update($escortPayload);
 
-            $this->processFileAttachments($escort, $request, [
-                'file_cns'      => 'file_cns_id',
-                'file_document' => 'file_document_id',
-                'file_address'  => 'file_address_id',
-            ]);
+            $this->processFileAttachments($escort, $request, self::ESCORT_FILE_MAP);
 
             $this->tfd()->commit();
             $this->storage()->commit();
+
+            $this->auditService->log('updateEscort', [
+                'escort_id' => $escort->id,
+                'cns'       => $escortPayload['cns'] ?? null,
+                'document'  => $escortPayload['document'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Acompanhante atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao atualizar acompanhante: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao atualizar acompanhante: ' . $e->getMessage(), [
+                'actor_id'  => auth()->id(),
+                'ip'        => $request->ip(),
+                'escort_id' => $escort->id,
+                'trace'     => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Remover vínculo do acompanhante com o atendimento.
-     */
     public function deleteEscort(PatientCareEscort $patient_care_escort): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
+            $linkId = $patient_care_escort->id;
+            $patientCareId = $patient_care_escort->patient_care_id;
+            $escortId = $patient_care_escort->escort_id;
             $patient_care_escort->delete();
             $this->tfd()->commit();
+
+            $this->auditService->log('deleteEscort', [
+                'patient_care_escort_id' => $linkId,
+                'patient_care_id'        => $patientCareId,
+                'escort_id'              => $escortId,
+            ]);
 
             return response()->json(['message' => 'Acompanhante deletado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
-            Log::error('Erro ao deletar acompanhante: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao deletar acompanhante: ' . $e->getMessage(), [
+                'actor_id'               => auth()->id(),
+                'ip'                     => request()->ip(),
+                'patient_care_escort_id' => $patient_care_escort->id,
+                'trace'                  => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Registrar um novo laudo no atendimento.
-     */
     public function createReport(PatientCare $patient_care, Request $request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $patient_care->reports()->create($this->getReportPayload($request));
+            $reportPayload = $this->getReportPayload($request);
+            $report = $patient_care->reports()->create($reportPayload);
 
             $this->tfd()->commit();
+
+            $this->auditService->log('createReport', [
+                'patient_care_id' => $patient_care->id,
+                'report_id'       => $report->id,
+                'cid_id'          => $reportPayload['cid_id'] ?? null,
+                'protocol'        => $reportPayload['protocol'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Laudo criado com sucesso.'], JsonResponse::HTTP_CREATED);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
-            Log::error('Erro ao criar laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao criar laudo: ' . $e->getMessage(), [
+                'actor_id'        => auth()->id(),
+                'ip'              => $request->ip(),
+                'patient_care_id' => $patient_care->id,
+                'trace'           => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Atualizar informações do laudo.
-     */
     public function updateReport(Report $report, Request $request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $report->update($this->getReportPayload($request));
+            $reportPayload = $this->getReportPayload($request);
+            $report->update($reportPayload);
 
             $this->tfd()->commit();
+
+            $this->auditService->log('updateReport', [
+                'report_id'       => $report->id,
+                'patient_care_id' => $report->patient_care_id,
+                'cid_id'          => $reportPayload['cid_id'] ?? null,
+                'protocol'        => $reportPayload['protocol'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Laudo atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
-            Log::error('Erro ao atualizar laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao atualizar laudo: ' . $e->getMessage(), [
+                'actor_id'  => auth()->id(),
+                'ip'        => $request->ip(),
+                'report_id' => $report->id,
+                'trace'     => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Excluir laudo do atendimento.
-     */
     public function deleteReport(Report $report): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
+            $reportId = $report->id;
+            $patientCareId = $report->patient_care_id;
             $report->delete();
             $this->tfd()->commit();
+
+            $this->auditService->log('deleteReport', [
+                'report_id'       => $reportId,
+                'patient_care_id' => $patientCareId,
+            ]);
 
             return response()->json(['message' => 'Laudo deletado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
-            Log::error('Erro ao deletar laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao deletar laudo: ' . $e->getMessage(), [
+                'actor_id'  => auth()->id(),
+                'ip'        => request()->ip(),
+                'report_id' => $report->id,
+                'trace'     => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Anexar um arquivo ao laudo.
-     */
     public function createReportAttachment(Report $report, Request $request): JsonResponse
     {
         try {
@@ -478,7 +603,7 @@ class PatientService
 
             $archiveId = $this->storeArchive($request->file('file'));
 
-            $report->attachments()->create([
+            $attachment = $report->attachments()->create([
                 'name'       => $request->input('name'),
                 'archive_id' => $archiveId,
             ]);
@@ -486,20 +611,29 @@ class PatientService
             $this->tfd()->commit();
             $this->storage()->commit();
 
+            $this->auditService->log('createReportAttachment', [
+                'attachment_id' => $attachment->id,
+                'report_id'     => $report->id,
+                'archive_id'    => $archiveId,
+                'name'          => $request->input('name'),
+            ], $request);
+
             return response()->json(['message' => 'Anexo criado com sucesso.'], JsonResponse::HTTP_CREATED);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao criar anexo do laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao criar anexo do laudo: ' . $e->getMessage(), [
+                'actor_id'  => auth()->id(),
+                'ip'        => $request->ip(),
+                'report_id' => $report->id,
+                'trace'     => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Atualizar um anexo do laudo.
-     */
     public function updateReportAttachment(ReportAttachment $attachment, Request $request): JsonResponse
     {
         try {
@@ -519,39 +653,57 @@ class PatientService
             $this->tfd()->commit();
             $this->storage()->commit();
 
+            $this->auditService->log('updateReportAttachment', [
+                'attachment_id' => $attachment->id,
+                'report_id'     => $attachment->report_id,
+                'archive_id'    => $data['archive_id'] ?? $attachment->archive_id,
+                'name'          => $request->input('name'),
+            ], $request);
+
             return response()->json(['message' => 'Anexo atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
             $this->storage()->rollBack();
 
-            Log::error('Erro ao atualizar anexo do laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao atualizar anexo do laudo: ' . $e->getMessage(), [
+                'actor_id'      => auth()->id(),
+                'ip'            => $request->ip(),
+                'attachment_id' => $attachment->id,
+                'trace'         => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Remover um anexo do laudo.
-     */
     public function deleteReportAttachment(ReportAttachment $report_attachment): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
+            $attachmentId = $report_attachment->id;
+            $reportId = $report_attachment->report_id;
             $report_attachment->delete();
             $this->tfd()->commit();
+
+            $this->auditService->log('deleteReportAttachment', [
+                'attachment_id' => $attachmentId,
+                'report_id'     => $reportId,
+            ]);
 
             return response()->json(['message' => 'Anexo deletado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
-            Log::error('Erro ao deletar anexo do laudo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao deletar anexo do laudo: ' . $e->getMessage(), [
+                'actor_id'      => auth()->id(),
+                'ip'            => request()->ip(),
+                'attachment_id' => $report_attachment->id,
+                'trace'         => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Monta o payload de dados cadastrais do paciente.
-     */
     private function getPatientPayload(Request $request): array
     {
         return [
@@ -583,9 +735,6 @@ class PatientService
         ];
     }
 
-    /**
-     * Monta o payload de dados cadastrais do acompanhante.
-     */
     private function getEscortPayload(Request $request): array
     {
         return [
@@ -606,25 +755,19 @@ class PatientService
         ];
     }
 
-    /**
-     * Monta o payload de dados do laudo.
-     */
     protected function getReportPayload(Request $request): array
     {
         return [
-            'protocol' => $request->input('protocol'),
-            'specialty' => $request->input('specialty'),
-            'cid_id' => $request->input('cid_id'),
-            'lawsuit' => $request->boolean('lawsuit'),
-            'diagnosis' => $request->input('diagnosis'),
+            'protocol'    => $request->input('protocol'),
+            'specialty'   => $request->input('specialty'),
+            'cid_id'      => $request->input('cid_id'),
+            'lawsuit'     => $request->boolean('lawsuit'),
+            'diagnosis'   => $request->input('diagnosis'),
             'is_editable' => true,
-            'is_export' => false,
+            'is_export'   => false,
         ];
     }
 
-    /**
-     * Remove caracteres não numéricos quando o valor existir.
-     */
     private function onlyDigits(mixed $value): ?string
     {
         if ($value === null || $value === '') {
@@ -634,9 +777,6 @@ class PatientService
         return preg_replace('/\D/', '', (string) $value);
     }
 
-    /**
-     * Processa múltiplos uploads de arquivos e vincula seus archive_id no model.
-     */
     private function processFileAttachments(Model $model, Request $request, array $fileMap): void
     {
         $updates = [];
@@ -652,10 +792,6 @@ class PatientService
         }
     }
 
-    /**
-     * Salva o arquivo no banco de storage codificado em Base64 Data URI.
-     * Se informado $previousArchiveId, vincula o arquivo substituído ao novo id via ref_id.
-     */
     private function storeArchive(UploadedFile $file, ?int $previousArchiveId = null): int
     {
         $fileContents = file_get_contents($file->getRealPath());
@@ -663,10 +799,10 @@ class PatientService
         $mimeType = $file->getClientMimeType();
         $dataUri = "data:{$mimeType};base64,{$base64String}";
 
-        $archive = Archive::on('storage')->create(['archive' => $dataUri]);
+        $archive = Archive::on(self::STORAGE_CONNECTION)->create(['archive' => $dataUri]);
 
         if ($previousArchiveId) {
-            Archive::on('storage')
+            Archive::on(self::STORAGE_CONNECTION)
                 ->where('id', $previousArchiveId)
                 ->update(['ref_id' => $archive->id]);
         }

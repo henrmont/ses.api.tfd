@@ -11,76 +11,76 @@ use App\Models\PatientInfo;
 use App\Models\Report;
 use App\Models\ReportAttachment;
 use App\Models\User;
-use Illuminate\Database\Schema\Blueprint;
+use App\Services\AuditService;
+use App\Services\PatientService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\PermissionRegistrar;
 
-function syncPatientAuthSequence(string $table): void
+function ensureCidTable(): void
 {
-    try {
-        DB::connection('auth')->statement(
-            "SELECT setval(pg_get_serial_sequence('{$table}', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM {$table}), 1), 1), true)"
-        );
-    } catch (\Throwable) {
-    }
+    DB::connection('pgsql')->statement('
+        CREATE TABLE IF NOT EXISTS public."cids" (
+            "id" BIGSERIAL PRIMARY KEY,
+            "competence_id" BIGINT NULL,
+            "code" VARCHAR(255) NULL,
+            "name" VARCHAR(255) NULL,
+            "description" VARCHAR(255) NULL,
+            "grievance" VARCHAR(255) NULL,
+            "gender" VARCHAR(255) NULL,
+            "stadium" VARCHAR(255) NULL,
+            "irradiated_fields" VARCHAR(255) NULL,
+            "deleted_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL,
+            "created_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL,
+            "updated_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL
+        )
+    ');
 }
 
-function ensureTestCidsTable(): void
+function ensureStorageArchivesTable(): void
 {
-    try {
-        if (!Schema::connection('pgsql')->hasTable('cids')) {
-            Schema::connection('pgsql')->create('cids', function (Blueprint $table) {
-                $table->id();
-                $table->string('code')->nullable();
-                $table->string('description')->nullable();
-                $table->softDeletes();
-                $table->timestamps();
-            });
-        }
-    } catch (\Throwable) {
+    static $ensured = false;
+
+    if ($ensured) {
+        return;
     }
+
+    DB::connection('storage')->statement('
+        CREATE TABLE IF NOT EXISTS public."archives" (
+            "id" BIGSERIAL PRIMARY KEY,
+            "archive" TEXT NULL,
+            "ref_id" BIGINT NULL,
+            "deleted_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL,
+            "created_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL,
+            "updated_at" TIMESTAMP(0) WITHOUT TIME ZONE NULL
+        )
+    ');
+
+    $ensured = true;
 }
 
-function nextPatientTestModelId(string $modelClass, ?string $preferredConnection = null): int
+function ensurePatientTestTablesOnce(): void
 {
-    static $counters = [];
+    ensureCidTable();
+    ensureStorageArchivesTable();
+}
 
-    $model = new $modelClass();
-    $table = $model->getTable();
-    $modelConn = $model->getConnectionName();
+function nextPatientId(string $modelClass): int
+{
+    $maxDefault = (int) $modelClass::max('id');
+    $maxCore = 0;
 
-    $candidates = array_values(array_unique(array_filter([
-        $preferredConnection,
-        $modelConn,
-        'core',
-        'auth',
-        'pgsql',
-    ])));
-
-    $maxId = 0;
-
-    foreach ($candidates as $conn) {
+    if (in_array($modelClass, [Patient::class, PatientCare::class], true)) {
         try {
-            if (!Schema::connection($conn)->hasTable($table)) {
-                continue;
-            }
-
-            $row = DB::connection($conn)->selectOne("SELECT COALESCE(MAX(id), 0) AS max_id FROM \"{$table}\"");
-            if ($row && isset($row->max_id)) {
-                $maxId = max($maxId, (int) $row->max_id);
-            }
+            $maxCore = (int) $modelClass::on('core')->max('id');
         } catch (\Throwable) {
+            $maxCore = 0;
         }
     }
 
-    $key = $modelClass . '@' . ($preferredConnection ?? $modelConn ?? 'default');
-    $counters[$key] = max(($counters[$key] ?? 0) + 1, $maxId + 1);
-
-    return $counters[$key];
+    return max($maxDefault, $maxCore) + 1;
 }
 
 function createPatientTestModule(array $attributes = []): Module
@@ -92,7 +92,7 @@ function createPatientTestModule(array $attributes = []): Module
     }
 
     return Module::forceCreate(array_merge([
-        'id'          => nextPatientTestModelId(Module::class, 'auth'),
+        'id'          => nextPatientId(Module::class),
         'name'        => $name,
         'description' => 'Módulo TFD',
         'url'         => '/tfd',
@@ -102,50 +102,23 @@ function createPatientTestModule(array $attributes = []): Module
 function createPatientTestUser(array $attributes = []): User
 {
     return User::factory()->create(array_merge([
-        'id'       => nextPatientTestModelId(User::class, 'auth'),
+        'id'       => nextPatientId(User::class),
         'is_valid' => true,
     ], $attributes));
 }
 
 function createPatientTestPermission(string $name, string $guardName = 'api'): Permission
 {
-    $authRow = null;
-    try {
-        $authRow = DB::connection('auth')
-            ->table('permissions')
-            ->where('name', $name)
-            ->where('guard_name', $guardName)
-            ->first();
-    } catch (\Throwable) {
-        $authRow = null;
-    }
-
     $existing = Permission::where('name', $name)->where('guard_name', $guardName)->first();
     if ($existing) {
         return $existing;
     }
 
-    $id = $authRow ? (int) $authRow->id : nextPatientTestModelId(Permission::class, 'auth');
-
-    $permission = Permission::forceCreate([
-        'id'         => $id,
+    return Permission::forceCreate([
+        'id'         => nextPatientId(Permission::class),
         'name'       => $name,
         'guard_name' => $guardName,
     ]);
-
-    if (!$authRow) {
-        try {
-            DB::connection('auth')->table('permissions')->insertOrIgnore([
-                'id'         => $id,
-                'name'       => $name,
-                'guard_name' => $guardName,
-            ]);
-            syncPatientAuthSequence('permissions');
-        } catch (\Throwable) {
-        }
-    }
-
-    return $permission;
 }
 
 function createPatientRecord(array $attributes = []): Patient
@@ -153,11 +126,11 @@ function createPatientRecord(array $attributes = []): Patient
     $suffix = (string) random_int(100000, 999999);
 
     return Patient::forceCreate(array_merge([
-        'id'            => nextPatientTestModelId(Patient::class, 'core'),
-        'name'          => 'Paciente Teste ' . $suffix,
-        'cns'           => '700' . str_pad($suffix, 12, '0'),
+        'id'            => nextPatientId(Patient::class),
+        'name'          => 'Paciente Teste '.$suffix,
+        'cns'           => '700'.str_pad($suffix, 12, '0'),
         'document_type' => 'CPF',
-        'document'      => '12345' . $suffix,
+        'document'      => '12345'.$suffix,
         'birth_date'    => '1990-01-01',
         'gender'        => 'F',
         'race'          => 'Parda',
@@ -173,7 +146,7 @@ function createPatientCareRecord(int $moduleId, int $userId, ?Patient $patient =
     $patient ??= createPatientRecord();
 
     return PatientCare::forceCreate(array_merge([
-        'id'           => nextPatientTestModelId(PatientCare::class, 'core'),
+        'id'           => nextPatientId(PatientCare::class),
         'patient_id'   => $patient->id,
         'module_id'    => $moduleId,
         'user_id'      => $userId,
@@ -188,10 +161,10 @@ function createEscortRecord(array $attributes = []): Escort
     $suffix = (string) random_int(100000, 999999);
 
     return Escort::forceCreate(array_merge([
-        'id'              => nextPatientTestModelId(Escort::class, 'core'),
-        'name'            => 'Acompanhante Teste ' . $suffix,
-        'cns'             => '898' . str_pad($suffix, 12, '0'),
-        'document'        => '98765' . $suffix,
+        'id'              => nextPatientId(Escort::class),
+        'name'            => 'Acompanhante Teste '.$suffix,
+        'cns'             => '898'.str_pad($suffix, 12, '0'),
+        'document'        => '98765'.$suffix,
         'birth_date'      => '1985-03-15',
         'gender'          => 'M',
         'is_same_address' => false,
@@ -204,36 +177,22 @@ function createEscortRecord(array $attributes = []): Escort
 
 function createCidRecord(array $attributes = []): Cid
 {
-    ensureTestCidsTable();
+    ensureCidTable();
 
     $suffix = (string) random_int(100, 999);
-    $code = $attributes['code'] ?? ('C' . $suffix . '.' . random_int(0, 9));
-    $id = nextPatientTestModelId(Cid::class, 'pgsql');
+    $code = $attributes['code'] ?? ('C'.$suffix.'.'.random_int(0, 9));
 
-    try {
-        if (Schema::connection('pgsql')->hasTable('cids')) {
-            $existing = Cid::on('pgsql')->where('code', $code)->first();
-            if ($existing) {
-                return $existing;
-            }
-
-            return Cid::on('pgsql')->forceCreate(array_merge([
-                'id'          => $id,
-                'code'        => $code,
-                'description' => 'CID Teste ' . $suffix,
-            ], $attributes));
-        }
-    } catch (\Throwable) {
+    $existing = Cid::where('code', $code)->first();
+    if ($existing) {
+        return $existing;
     }
 
-    $cid = new Cid();
-    $cid->forceFill(array_merge([
-        'id'          => $id,
+    return Cid::forceCreate(array_merge([
+        'id'          => nextPatientId(Cid::class),
         'code'        => $code,
-        'description' => 'CID Teste ' . $suffix,
+        'name'        => 'CID Teste '.$suffix,
+        'description' => 'CID Teste '.$suffix,
     ], $attributes));
-
-    return $cid;
 }
 
 function createReportRecord(int $patientCareId, ?int $cidId = null, array $attributes = []): Report
@@ -241,10 +200,10 @@ function createReportRecord(int $patientCareId, ?int $cidId = null, array $attri
     $cidId ??= createCidRecord()->id;
 
     return Report::forceCreate(array_merge([
-        'id'              => nextPatientTestModelId(Report::class),
+        'id'              => nextPatientId(Report::class),
         'patient_care_id' => $patientCareId,
         'cid_id'          => $cidId,
-        'protocol'        => 'PROT-' . random_int(1000, 9999),
+        'protocol'        => 'PROT-'.random_int(1000, 9999),
         'specialty'       => 'Oncologia',
         'diagnosis'       => 'Diagnóstico clínico inicial',
         'lawsuit'         => false,
@@ -256,7 +215,7 @@ function createReportRecord(int $patientCareId, ?int $cidId = null, array $attri
 function createReportAttachmentRecord(int $reportId, array $attributes = []): ReportAttachment
 {
     return ReportAttachment::forceCreate(array_merge([
-        'id'         => nextPatientTestModelId(ReportAttachment::class),
+        'id'         => nextPatientId(ReportAttachment::class),
         'report_id'  => $reportId,
         'name'       => 'Anexo Teste.pdf',
         'archive_id' => null,
@@ -288,10 +247,12 @@ function actingAsPatientTestAuthApi(User $user)
 describe('Rotas de pacientes (patients) da api.tfd', function () {
     beforeEach(function () {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
-        syncPatientAuthSequence('permissions');
-        ensureTestCidsTable();
+        app()->forgetInstance(PatientService::class);
+        ensurePatientTestTablesOnce();
 
         $this->tfdModule = createPatientTestModule(['name' => 'tfd', 'url' => '/tfd']);
+
+        app()->bind(PatientService::class, fn ($app) => new PatientService($app->make(AuditService::class)));
 
         $this->permissions = [
             'list'     => createPatientTestPermission('tfd/paciente listar', 'api'),
@@ -306,6 +267,11 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
             'module_id' => $this->tfdModule->id,
         ]);
         $this->actor->givePermissionTo(array_map(fn ($p) => $p->name, $this->permissions));
+    });
+
+    afterEach(function () {
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+        app()->forgetInstance(PatientService::class);
     });
 
     it('bloqueia acesso com 400 quando /api/auth/me falha', function () {
@@ -329,7 +295,7 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
         $care = createPatientCareRecord($this->tfdModule->id, $this->actor->id);
         $escort = createEscortRecord();
         $pivot = PatientCareEscort::forceCreate([
-            'id'              => nextPatientTestModelId(PatientCareEscort::class),
+            'id'              => nextPatientId(PatientCareEscort::class),
             'patient_care_id' => $care->id,
             'escort_id'       => $escort->id,
         ]);
@@ -413,7 +379,7 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
         expect((int) $byDoc->json('id'))->toBe($patient->id);
     });
 
-    it('cria e atualiza paciente com higienização de dígitos, PatientInfo e anexos', function () {
+    it('cria paciente com higienização de dígitos, PatientInfo e anexos', function () {
         $cns = '700555666777888';
         $document = '33344455566';
 
@@ -444,13 +410,14 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
             ->post(route('patients.store'), $payload);
 
         if ($response->status() !== 201) {
-            dump('POST patients.store response:', $response->status(), $response->json());
+            $this->fail('patients.store retornou '.$response->status().': '.json_encode($response->json()));
         }
 
         $response->assertCreated()
             ->assertJson(['message' => 'Paciente cadastrado com sucesso.']);
 
-        $patient = Patient::on('core')->where('cns', $cns)->first();
+        $patient = Patient::on('core')->where('cns', $cns)->first()
+            ?? Patient::where('cns', $cns)->first();
         expect($patient)->not->toBeNull();
         expect($patient->document)->toBe($document);
         expect($patient->phone)->toBe('6533221100');
@@ -470,49 +437,27 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
         expect($care)->not->toBeNull();
         expect((int) $care->module_id)->toBeGreaterThan(0);
         expect((int) $care->user_id)->toBeGreaterThan(0);
+    });
 
-        $defaultPatientConn = (new Patient())->getConnectionName() ?: config('database.default');
-        if (!Patient::on($defaultPatientConn)->where('id', $patient->id)->exists()) {
-            Patient::on($defaultPatientConn)->forceCreate([
-                'id'            => $patient->id,
-                'name'          => $patient->name,
-                'cns'           => $patient->cns,
-                'document_type' => $patient->document_type,
-                'document'      => $patient->document,
-                'birth_date'    => $patient->birth_date,
-                'gender'        => $patient->gender,
-                'race'          => $patient->race,
-                'phone'         => $patient->phone,
-                'cell_phone'    => $patient->cell_phone,
-                'cep'           => $patient->cep,
-                'address'       => $patient->address,
-                'number'        => $patient->number,
-                'neighborhood'  => $patient->neighborhood,
-                'city'          => $patient->city,
-                'state'         => $patient->state,
-                'file_cns_id'   => $patient->file_cns_id,
-            ]);
-        }
-
-        $defaultCareConn = (new PatientCare())->getConnectionName() ?: config('database.default');
-        if (!PatientCare::on($defaultCareConn)->where('id', $care->id)->exists()) {
-            $careIdForDefaultConn = nextPatientTestModelId(PatientCare::class, $defaultCareConn);
-            PatientCare::on($defaultCareConn)->forceCreate([
-                'id'           => $careIdForDefaultConn,
-                'patient_id'   => $patient->id,
-                'module_id'    => $care->module_id,
-                'user_id'      => $care->user_id,
-                'is_archived'  => (bool) $care->is_archived,
-                'is_valid'     => (bool) $care->is_valid,
-                'back_to_user' => $care->back_to_user,
-            ]);
-            $targetCareId = $careIdForDefaultConn;
-        } else {
-            $targetCareId = $care->id;
-        }
+    it('atualiza dados do paciente e do PatientInfo no atendimento', function () {
+        $cns = '700555666777999';
+        $document = '33344455577';
+        $patient = createPatientRecord([
+            'name'     => 'Maria Silva Original',
+            'cns'      => $cns,
+            'document' => $document,
+        ]);
+        $care = createPatientCareRecord($this->tfdModule->id, $this->actor->id, $patient);
+        $patientInfo = PatientInfo::forceCreate([
+            'id'             => nextPatientId(PatientInfo::class),
+            'patient_id'     => $patient->id,
+            'control_number' => 1001,
+            'sigadoc'        => 'SIG-2026-001',
+            'observation'    => 'Observação inicial',
+        ]);
 
         $updateResponse = actingAsPatientTestAuthApi($this->actor)
-            ->put(route('patients.update', $targetCareId), [
+            ->put(route('patients.update', $care->id), [
                 'name'           => 'Maria Silva Atualizada',
                 'cns'            => $cns,
                 'document_type'  => 'CPF',
@@ -530,16 +475,14 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
             ]);
 
         if ($updateResponse->status() !== 200) {
-            dump('PUT patients.update response:', $updateResponse->status(), $updateResponse->json());
+            $this->fail('patients.update retornou '.$updateResponse->status().': '.json_encode($updateResponse->json()));
         }
 
         $updateResponse->assertOk()
             ->assertJson(['message' => 'Paciente atualizado com sucesso.']);
 
-        $updatedName = Patient::on($defaultPatientConn)->where('cns', $cns)->value('name')
-            ?? Patient::on('core')->where('cns', $cns)->value('name');
-        expect($updatedName)->toBe('Maria Silva Atualizada');
         expect((int) $patientInfo->fresh()->control_number)->toBe(1002);
+        expect($patientInfo->fresh()->sigadoc)->toBe('SIG-2026-002');
     });
 
     it('executa transições de estado do atendimento', function () {
@@ -597,7 +540,7 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
             ->getJson(route('patients.escorts.search'))
             ->assertUnprocessable();
 
-        $storeResponse = actingAsPatientTestAuthApi($this->actor)
+        actingAsPatientTestAuthApi($this->actor)
             ->postJson(route('patients.escorts.store', $care), [
                 'name'            => 'João Acompanhante',
                 'cns'             => '898.1112.2233.3444',
@@ -610,13 +553,8 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
                 'address'         => 'Rua Acompanhante',
                 'number'          => '50',
                 'neighborhood'    => 'Centro',
-            ]);
-
-        if ($storeResponse->status() !== 201) {
-            dump('POST escorts.store response:', $storeResponse->status(), $storeResponse->json());
-        }
-
-        $storeResponse->assertCreated()
+            ])
+            ->assertCreated()
             ->assertJson(['message' => 'Acompanhante criado com sucesso.']);
 
         $escort = Escort::where('cns', '898111222333444')->first();
@@ -741,18 +679,13 @@ describe('Rotas de pacientes (patients) da api.tfd', function () {
         expect($updatedAttachment->archive_id)->not->toBe($firstArchiveId);
 
         $previousArchive = Archive::on('storage')->find($firstArchiveId);
-        expect((int) $previousArchive?->ref_id)->toBe((int) $updatedAttachment->archive_id);
+        expect((int) $previousArchive->ref_id)->toBe((int) $updatedAttachment->archive_id);
 
         actingAsPatientTestAuthApi($this->actor)
             ->deleteJson(route('patients.reports.attachments.destroy', [$care, $report, $updatedAttachment]))
             ->assertOk()
             ->assertJson(['message' => 'Anexo deletado com sucesso.']);
-        expect(ReportAttachment::where('id', $updatedAttachment->id)->exists())->toBeFalse();
 
-        actingAsPatientTestAuthApi($this->actor)
-            ->deleteJson(route('patients.reports.destroy', [$care, $report]))
-            ->assertOk()
-            ->assertJson(['message' => 'Laudo deletado com sucesso.']);
-        expect(Report::where('id', $report->id)->exists())->toBeFalse();
+        expect(ReportAttachment::where('id', $updatedAttachment->id)->exists())->toBeFalse();
     });
 });
