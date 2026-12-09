@@ -443,25 +443,49 @@ class PatientService
     {
         try {
             $this->tfd()->beginTransaction();
+            $this->core()->beginTransaction();
             $this->storage()->beginTransaction();
 
             $escortPayload = $this->getEscortPayload($request);
+
+            if ($escortPayload['is_same_address']) {
+                $patient = $escort->patientCareEscort?->patientCare?->patient;
+
+                if ($patient) {
+                    $escortPayload = array_merge($escortPayload, [
+                        'cep'             => $this->onlyDigits($patient->cep),
+                        'address'         => $patient->address,
+                        'number'          => $patient->number,
+                        'complement'      => $patient->complement,
+                        'neighborhood'    => $patient->neighborhood,
+                        'city'            => $patient->city,
+                        'state'           => $patient->state,
+                        'file_address_id' => $request->hasFile('file_address')
+                            ? $escort->file_address_id
+                            : $patient->file_address_id,
+                    ]);
+                }
+            }
+
             $escort->update($escortPayload);
 
             $this->processFileAttachments($escort, $request, self::ESCORT_FILE_MAP);
 
             $this->tfd()->commit();
+            $this->core()->commit();
             $this->storage()->commit();
 
             $this->auditService->log('updateEscort', [
-                'escort_id' => $escort->id,
-                'cns'       => $escortPayload['cns'] ?? null,
-                'document'  => $escortPayload['document'] ?? null,
+                'escort_id'       => $escort->id,
+                'cns'             => $escortPayload['cns'] ?? null,
+                'document'        => $escortPayload['document'] ?? null,
+                'is_same_address' => $escortPayload['is_same_address'] ?? false,
             ], $request);
 
             return response()->json(['message' => 'Acompanhante atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
+            $this->core()->rollBack();
             $this->storage()->rollBack();
 
             Log::error('Erro ao atualizar acompanhante: ' . $e->getMessage(), [
@@ -744,7 +768,7 @@ class PatientService
             'relation'        => $request->relation,
             'birth_date'      => $request->birth_date,
             'gender'          => $request->gender,
-            'is_same_address' => $request->is_same_address,
+            'is_same_address' => $request->boolean('is_same_address'),
             'cep'             => $this->onlyDigits($request->cep),
             'address'         => $request->address,
             'number'          => $request->number,
