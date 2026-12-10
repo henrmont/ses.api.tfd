@@ -15,54 +15,74 @@ use Illuminate\Support\Facades\Log;
 
 class OpinionService
 {
-    /**
-     * Conexão com o banco padrão (TFD).
-     */
+    private const OPINION_FIELDS = [
+        'name',
+        'content',
+        'is_approved',
+    ];
+
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
+
     private function tfd(): Connection
     {
         return DB::connection();
     }
 
-    /**
-     * Criar um novo parecer para a solicitação e bloquear edição do laudo.
-     */
+    private function currentProfessionalId(): ?int
+    {
+        return Professional::where('user_id', auth()->id())->value('id');
+    }
+
     public function createOpinion(PatientRequest $patient_request, Request $request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $professional = Professional::where('user_id', auth()->id())->first();
+            $professionalId = $this->currentProfessionalId();
+            $payload = $this->getOpinionPayload($request);
 
-            $patient_request->opinions()->create([
-                'professional_id' => $professional?->id,
-                'name'            => $request->input('name'),
-                'content'         => $request->input('content'),
-                'is_approved'     => $request->input('is_approved'),
-            ]);
+            $opinion = $patient_request->opinions()->create(array_merge(
+                ['professional_id' => $professionalId],
+                $payload
+            ));
 
-            $patient_request->report()->update(['is_editable' => false]);
+            if ($patient_request->report_id) {
+                Report::where('id', $patient_request->report_id)->update(['is_editable' => false]);
+            }
 
             $this->tfd()->commit();
+
+            $this->auditService->log('createOpinion', [
+                'opinion_id'         => $opinion->id,
+                'patient_request_id' => $patient_request->id,
+                'professional_id'    => $professionalId,
+                'is_approved'        => $payload['is_approved'] ?? null,
+            ], $request);
 
             return response()->json(['message' => 'Parecer criado com sucesso.'], JsonResponse::HTTP_CREATED);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao criar parecer: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao criar parecer: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => $request->ip(),
+                'patient_request_id' => $patient_request->id,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Atualizar um parecer existente e manter o laudo bloqueado para edição.
-     */
     public function updateOpinion(Opinion $opinion, Request $request): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $opinion->update($this->getOpinionPayload($request));
+            $payload = $this->getOpinionPayload($request);
+            $opinion->update($payload);
 
             $reportId = $opinion->patientRequest?->report_id;
             if ($reportId) {
@@ -71,83 +91,114 @@ class OpinionService
 
             $this->tfd()->commit();
 
+            $this->auditService->log('updateOpinion', [
+                'opinion_id'         => $opinion->id,
+                'patient_request_id' => $opinion->patient_request_id,
+                'updated_fields'     => array_keys($payload),
+                'is_approved'        => $payload['is_approved'] ?? $opinion->is_approved,
+            ], $request);
+
             return response()->json(['message' => 'Parecer atualizado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao atualizar parecer: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao atualizar parecer: ' . $e->getMessage(), [
+                'actor_id'   => auth()->id(),
+                'ip'         => $request->ip(),
+                'opinion_id' => $opinion->id,
+                'trace'      => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Excluir um parecer.
-     */
     public function deleteOpinion(Opinion $opinion): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
+            $opinionId = $opinion->id;
+            $patientRequestId = $opinion->patient_request_id;
+
             $opinion->delete();
 
             $this->tfd()->commit();
+
+            $this->auditService->log('deleteOpinion', [
+                'opinion_id'         => $opinionId,
+                'patient_request_id' => $patientRequestId,
+            ]);
 
             return response()->json(['message' => 'Parecer deletado com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao deletar parecer: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao deletar parecer: ' . $e->getMessage(), [
+                'actor_id'   => auth()->id(),
+                'ip'         => request()->ip(),
+                'opinion_id' => $opinion->id,
+                'trace'      => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Arquivar solicitação no módulo de pareceres (Médico ou Social).
-     */
     public function archivePatientRequest(PatientRequest $patient_request, string $type): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            if ($type === 'medical') {
-                $patient_request->update(['is_medical_archived' => true]);
-            } else {
-                $patient_request->update(['is_social_archived' => true]);
-            }
+            $field = $type === 'medical' ? 'is_medical_archived' : 'is_social_archived';
+            $patient_request->update([$field => true]);
 
             $this->tfd()->commit();
+
+            $this->auditService->log('archivePatientRequest', [
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'field'              => $field,
+            ]);
 
             return response()->json(['message' => 'Solicitação arquivada com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao arquivar parecer da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao arquivar parecer da solicitação: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => request()->ip(),
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Alternar marcação de sobrestado/paralisação (Médico ou Social).
-     */
     public function haltedPatientRequest(PatientRequest $patient_request, string $type): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
             if ($type === 'medical') {
-                $patient_request->update(['is_medical_bookmark' => !$patient_request->is_medical_bookmark]);
-                $isBookmarked = $patient_request->is_medical_bookmark;
+                $nextBookmark = !$patient_request->is_medical_bookmark;
+                $patient_request->update(['is_medical_bookmark' => $nextBookmark]);
             } else {
-                $patient_request->update(['is_social_bookmark' => !$patient_request->is_social_bookmark]);
-                $isBookmarked = $patient_request->is_social_bookmark;
+                $nextBookmark = !$patient_request->is_social_bookmark;
+                $patient_request->update(['is_social_bookmark' => $nextBookmark]);
             }
 
             $this->tfd()->commit();
 
-            $message = $isBookmarked
+            $this->auditService->log('haltedPatientRequest', [
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'is_bookmarked'      => $nextBookmark,
+            ]);
+
+            $message = $nextBookmark
                 ? 'Solicitação marcada em sobrestado.'
                 : 'Solicitação desmarcada em sobrestado.';
 
@@ -155,133 +206,161 @@ class OpinionService
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao alternar sobrestado da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao alternar sobrestado da solicitação: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => request()->ip(),
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Restaurar solicitação arquivada.
-     */
     public function movePatientRequestFromArchive(PatientRequest $patient_request, string $type): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
+            $professionalId = $this->currentProfessionalId();
 
             if ($type === 'medical') {
-                $patient_request->update([
+                $updates = [
                     'is_medical_archived'     => false,
                     'back_to_medical'         => 'Retirou do arquivo',
                     'medical_professional_id' => $professionalId,
-                ]);
+                ];
             } else {
-                $patient_request->update([
+                $updates = [
                     'is_social_archived'     => false,
                     'back_to_social'         => 'Retirou do arquivo',
                     'social_professional_id' => $professionalId,
-                ]);
+                ];
             }
 
+            $patient_request->update($updates);
+
             $this->tfd()->commit();
+
+            $this->auditService->log('movePatientRequestFromArchive', [
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'professional_id'    => $professionalId,
+            ]);
 
             return response()->json(['message' => 'Solicitação retirada do arquivo.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao mover solicitação do arquivo: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => request()->ip(),
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Transferir solicitação a partir do setor "Outros".
-     */
     public function movePatientRequestFromOthers(PatientRequest $patient_request, string $type): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
-            $professionalId = Professional::where('user_id', auth()->id())->value('id');
+            $professionalId = $this->currentProfessionalId();
+            $field = $type === 'medical' ? 'medical_professional_id' : 'social_professional_id';
 
-            if ($type === 'medical') {
-                $patient_request->update([
-                    'medical_professional_id' => $professionalId,
-                ]);
-            } else {
-                $patient_request->update([
-                    'social_professional_id' => $professionalId,
-                ]);
-            }
+            $patient_request->update([$field => $professionalId]);
 
             $this->tfd()->commit();
+
+            $this->auditService->log('movePatientRequestFromOthers', [
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'professional_id'    => $professionalId,
+            ]);
 
             return response()->json(['message' => 'Solicitação transferida com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao mover solicitação de outros: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => request()->ip(),
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Finalizar devolução/retorno atribuído à solicitação.
-     */
     public function finishBackPatientRequest(PatientRequest $patient_request, string $type): JsonResponse
     {
         try {
             $this->tfd()->beginTransaction();
 
+            $updates = [];
+
             if ($type === 'medical') {
-                $patient_request->update(['back_to_medical' => null]);
+                $updates['back_to_medical'] = null;
             } else {
-                $patient_request->update(['back_to_social' => null]);
+                $updates['back_to_social'] = null;
             }
 
-            $userProfessionalId = Professional::where('user_id', auth()->id())->value('id');
+            $userProfessionalId = $this->currentProfessionalId();
 
             if ($patient_request->back_from_medical == $userProfessionalId) {
-                $patient_request->update(['back_from_medical' => null]);
+                $updates['back_from_medical'] = null;
             }
 
             if ($patient_request->back_from_social == $userProfessionalId) {
-                $patient_request->update(['back_from_social' => null]);
+                $updates['back_from_social'] = null;
             }
 
             if ($patient_request->back_from_travel == $userProfessionalId) {
-                $patient_request->update(['back_from_travel' => null]);
+                $updates['back_from_travel'] = null;
             }
 
             if ($patient_request->back_from_cost_assistance == $userProfessionalId) {
-                $patient_request->update(['back_from_cost_assistance' => null]);
+                $updates['back_from_cost_assistance'] = null;
+            }
+
+            if ($updates !== []) {
+                $patient_request->update($updates);
             }
 
             $this->tfd()->commit();
+
+            $this->auditService->log('finishBackPatientRequest', [
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'professional_id'    => $userProfessionalId,
+                'updated_fields'     => array_keys($updates),
+            ]);
 
             return response()->json(['message' => 'Solicitação atualizada com sucesso.'], JsonResponse::HTTP_OK);
         } catch (Exception $e) {
             $this->tfd()->rollBack();
 
-            Log::error('Erro ao finalizar retorno da solicitação: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao finalizar retorno da solicitação: ' . $e->getMessage(), [
+                'actor_id'           => auth()->id(),
+                'ip'                 => request()->ip(),
+                'patient_request_id' => $patient_request->id,
+                'type'               => $type,
+                'trace'              => $e->getTraceAsString(),
+            ]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
-    /**
-     * Extrai os campos permitidos para atualização de parecer.
-     */
     private function getOpinionPayload(Request $request): array
     {
-        return $request->only([
-            'name',
-            'content',
-            'is_approved',
-        ]);
+        return $request->only(self::OPINION_FIELDS);
     }
 }

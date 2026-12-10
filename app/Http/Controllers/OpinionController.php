@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\Opinion;
 use App\Models\PatientRequest;
-use App\Models\Professional;
 use App\Models\Report;
 use App\Services\OpinionService;
 use App\Services\PatientRequestService;
@@ -15,6 +14,8 @@ use Illuminate\Http\Request;
 class OpinionController extends Controller
 {
     use AuthorizesRequests;
+
+    private const ALLOWED_TYPES = ['medical', 'social'];
 
     public function __construct(
         protected OpinionService $opinionService,
@@ -27,6 +28,12 @@ class OpinionController extends Controller
     public function getPatientRequests(string $type): JsonResponse
     {
         $this->authorize('tfd/parecer listar');
+
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         $patientRequests = PatientRequest::query()
             ->notPatientBack();
@@ -56,6 +63,12 @@ class OpinionController extends Controller
     {
         $this->authorize('tfd/parecer listar');
 
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         $patientRequests = PatientRequest::query()
             ->notPatientBack()
             ->whereNull('back_to_owner');
@@ -82,7 +95,7 @@ class OpinionController extends Controller
         $this->authorize('tfd/parecer listar');
 
         $opinions = $patient_request->opinions()
-            ->with('patientRequest.report.patientCare', 'professional')
+            ->with(['patientRequest.report.patientCare', 'professional'])
             ->oldest('id')
             ->get();
 
@@ -144,6 +157,12 @@ class OpinionController extends Controller
     {
         $this->authorize('tfd/parecer atualizar');
 
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         return $this->patientRequestService->undoPatientRequest($patient_request, $request, $type);
     }
 
@@ -153,6 +172,12 @@ class OpinionController extends Controller
     public function finishBackPatientRequest(PatientRequest $patient_request, string $type): JsonResponse
     {
         $this->authorize('tfd/parecer atualizar');
+
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         return $this->opinionService->finishBackPatientRequest($patient_request, $type);
     }
@@ -164,6 +189,12 @@ class OpinionController extends Controller
     {
         $this->authorize('tfd/parecer atualizar');
 
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         return $this->opinionService->archivePatientRequest($patient_request, $type);
     }
 
@@ -173,6 +204,12 @@ class OpinionController extends Controller
     public function haltedPatientRequest(PatientRequest $patient_request, string $type): JsonResponse
     {
         $this->authorize('tfd/parecer atualizar');
+
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         return $this->opinionService->haltedPatientRequest($patient_request, $type);
     }
@@ -184,6 +221,12 @@ class OpinionController extends Controller
     {
         $this->authorize('tfd/parecer atualizar');
 
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         return $this->opinionService->movePatientRequestFromArchive($patient_request, $type);
     }
 
@@ -193,6 +236,12 @@ class OpinionController extends Controller
     public function movePatientRequestFromOthers(PatientRequest $patient_request, string $type): JsonResponse
     {
         $this->authorize('tfd/parecer atualizar');
+
+        if (!in_array($type, self::ALLOWED_TYPES, true)) {
+            return response()->json([
+                'message' => 'Tipo de parecer inválido. Utilize "medical" ou "social".',
+            ], JsonResponse::HTTP_UNPROCESSABLE_ENTITY);
+        }
 
         return $this->opinionService->movePatientRequestFromOthers($patient_request, $type);
     }
