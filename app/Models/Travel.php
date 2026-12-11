@@ -38,7 +38,7 @@ class Travel extends Model
         return $this->hasMany(Passenger::class);
     }
 
-    public function travelRoutes(): HasMany
+    public function routes(): HasMany
     {
         return $this->hasMany(TravelRoute::class);
     }
@@ -60,7 +60,7 @@ class Travel extends Model
             (is_null($this->departure_date) && is_null($this->return_date)) ||
             is_null($this->description) ||
             $this->passengers()->doesntExist() ||
-            $this->travelRoutes()->doesntExist()
+            $this->routes()->doesntExist()
         ) 
             return Attribute::make(get: fn () => false);
         return Attribute::make(get: fn () => true);

@@ -160,7 +160,7 @@ class TravelController extends Controller
                 'patientRequest.report.patientCare.escorts',
                 'passengers.patient',
                 'passengers.escort',
-                'travelRoutes',
+                'routes',
             ])
             ->latest('id')
             ->get();
@@ -272,12 +272,12 @@ class TravelController extends Controller
     {
         $this->authorize('tfd/passagem atualizar');
 
-        $travelRoutes = $travel->travelRoutes()
+        $routes = $travel->routes()
             ->with('travel')
             ->oldest('id')
             ->get();
 
-        return response()->json($travelRoutes, JsonResponse::HTTP_OK);
+        return response()->json($routes, JsonResponse::HTTP_OK);
     }
 
     /**
