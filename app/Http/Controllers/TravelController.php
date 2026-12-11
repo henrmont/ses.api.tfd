@@ -9,6 +9,7 @@ use App\Models\Travel;
 use App\Models\TravelRoute;
 use App\Services\PatientRequestService;
 use App\Services\TravelService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class TravelController extends Controller
 
     public function __construct(
         protected TravelService $travelService,
-        protected PatientRequestService $patientRequestService
+        protected PatientRequestService $patientRequestService,
     ) {}
 
     /*
@@ -35,21 +36,10 @@ class TravelController extends Controller
     {
         $this->authorize('tfd/passagem listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
+        $patientRequests = $this->baseTravelRequestQuery()
             ->whereNull('back_to_cost_assistance')
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_travel');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_travel');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_travel');
-            })
             ->where('is_travel_archived', false)
             ->whereIn('type', ['Agendamento', 'Ação Judicial'])
-            ->with($this->patientRequestRelations())
             ->latest('id')
             ->get();
 
@@ -63,19 +53,8 @@ class TravelController extends Controller
     {
         $this->authorize('tfd/passagem listar');
 
-        $patientRequests = PatientRequest::query()
-            ->notPatientBack()
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_travel');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_travel');
-            })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_travel');
-            })
+        $patientRequests = $this->baseTravelRequestQuery()
             ->where('is_travel_archived', true)
-            ->with($this->patientRequestRelations())
             ->latest('id')
             ->get();
 
@@ -243,7 +222,7 @@ class TravelController extends Controller
         $this->authorize('tfd/passagem atualizar');
 
         $passengers = $travel->passengers()
-            ->with('patient', 'escort')
+            ->with(['patient', 'escort'])
             ->oldest('id')
             ->get();
 
@@ -333,11 +312,36 @@ class TravelController extends Controller
 
     /*
     |--------------------------------------------------------------------------
-    | Validações Auxiliares
+    | Auxiliares Internos
     |--------------------------------------------------------------------------
     */
+
+    /**
+     * Query base compartilhada para solicitações no setor de passagens.
+     */
+    private function baseTravelRequestQuery(): Builder
+    {
+        return PatientRequest::query()
+            ->notPatientBack()
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_owner')
+                    ->orWhereNull('back_from_travel');
+            })
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_medical')
+                    ->orWhereNull('back_from_travel');
+            })
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_social')
+                    ->orWhereNull('back_from_travel');
+            })
+            ->with($this->patientRequestRelations());
+    }
+
     /**
      * Relacionamentos padrão carregados nas listagens de solicitações.
+     *
+     * @return array<int, string>
      */
     private function patientRequestRelations(): array
     {

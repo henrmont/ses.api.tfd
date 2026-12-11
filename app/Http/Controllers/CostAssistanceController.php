@@ -24,7 +24,7 @@ class CostAssistanceController extends Controller
     public function __construct(
         protected CostAssistanceService $costAssistanceService,
         protected PatientService $patientService,
-        protected PatientRequestService $patientRequestService
+        protected PatientRequestService $patientRequestService,
     ) {}
 
     /*
@@ -181,12 +181,12 @@ class CostAssistanceController extends Controller
         $this->authorize('tfd/ajuda de custo atualizar');
 
         $validated = $request->validate([
-            'cost_assistance_id'      => ['nullable', 'integer', 'exists:cost_assistances,id'],
-            'travel_id'               => ['nullable', 'integer', 'exists:travels,id'],
+            'cost_assistance_id' => ['nullable', 'integer', 'exists:cost_assistances,id'],
+            'travel_id' => ['nullable', 'integer', 'exists:travels,id'],
             'payment_professional_id' => ['required', 'integer', 'exists:professionals,id'],
-            'attachments'             => ['nullable', 'array'],
-            'attachments.*.id'        => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
-            'attachments.*.file_id'   => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
+            'attachments' => ['nullable', 'array'],
+            'attachments.*.id' => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
+            'attachments.*.file_id' => ['nullable', 'integer', 'exists:patient_request_attachments,id'],
         ]);
 
         return $this->costAssistanceService->processPatientRequestToPayment($patient_request, $validated);
@@ -351,20 +351,25 @@ class CostAssistanceController extends Controller
     {
         return PatientRequest::query()
             ->notPatientBack()
-            ->where(function ($query) {
-                $query->whereNull('back_to_owner')->orWhereNull('back_from_cost_assistance');
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_owner')
+                    ->orWhereNull('back_from_cost_assistance');
             })
-            ->where(function ($query) {
-                $query->whereNull('back_to_medical')->orWhereNull('back_from_cost_assistance');
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_medical')
+                    ->orWhereNull('back_from_cost_assistance');
             })
-            ->where(function ($query) {
-                $query->whereNull('back_to_social')->orWhereNull('back_from_cost_assistance');
+            ->where(function (Builder $query): void {
+                $query->whereNull('back_to_social')
+                    ->orWhereNull('back_from_cost_assistance');
             })
             ->with($this->patientRequestRelations());
     }
 
     /**
      * Relacionamentos padrão carregados nas listagens de solicitações.
+     *
+     * @return array<int, string>
      */
     private function patientRequestRelations(): array
     {

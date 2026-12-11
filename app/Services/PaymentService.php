@@ -9,13 +9,29 @@ use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use setasign\Fpdi\Fpdi;
 use setasign\Fpdi\PdfParser\StreamReader;
+use Throwable;
 
 class PaymentService
 {
+    private const PAYMENT_FIELDS = [
+        'document_number',
+        'payment_date',
+        'value',
+        'status',
+        'observation',
+        'budget_allocation_id',
+        'payment_professional_id',
+    ];
+
+    public function __construct(
+        protected AuditService $auditService
+    ) {}
+
     /**
      * Conexão com o banco padrão (TFD).
      */
@@ -36,22 +52,22 @@ class PaymentService
     public function haltedPayment(Payment $payment): JsonResponse
     {
         try {
-            $this->tfd()->beginTransaction();
+            $nextBookmark = ! (bool) $payment->is_payment_bookmark;
 
-            $payment->update([
-                'is_payment_bookmark' => ! $payment->is_payment_bookmark,
-            ]);
+            $this->tfd()->transaction(function () use ($payment, $nextBookmark) {
+                $payment->update([
+                    'is_payment_bookmark' => $nextBookmark,
+                ]);
+            });
 
-            $this->tfd()->commit();
+            $this->auditService->log($payment);
 
-            $message = $payment->is_payment_bookmark
+            $message = $nextBookmark
                 ? 'Solicitação marcada em sobrestado.'
                 : 'Solicitação desmarcada em sobrestado.';
 
             return response()->json(['message' => $message], JsonResponse::HTTP_OK);
-        } catch (Exception $e) {
-            $this->tfd()->rollBack();
-
+        } catch (Throwable $e) {
             Log::error('Erro ao alternar sobrestado do pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
@@ -64,18 +80,16 @@ class PaymentService
     public function archivePayment(Payment $payment): JsonResponse
     {
         try {
-            $this->tfd()->beginTransaction();
+            $this->tfd()->transaction(function () use ($payment) {
+                $payment->update([
+                    'is_payment_archived' => true,
+                ]);
+            });
 
-            $payment->update([
-                'is_payment_archived' => true,
-            ]);
-
-            $this->tfd()->commit();
+            $this->auditService->log($payment);
 
             return response()->json(['message' => 'Solicitação arquivada com sucesso.'], JsonResponse::HTTP_OK);
-        } catch (Exception $e) {
-            $this->tfd()->rollBack();
-
+        } catch (Throwable $e) {
             Log::error('Erro ao arquivar pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
@@ -88,16 +102,16 @@ class PaymentService
     public function updatePayment(Payment $payment, array $data): JsonResponse
     {
         try {
-            $this->tfd()->beginTransaction();
+            $payload = Arr::only($data, self::PAYMENT_FIELDS);
 
-            $payment->update($data);
+            $this->tfd()->transaction(function () use ($payment, $payload) {
+                $payment->update($payload);
+            });
 
-            $this->tfd()->commit();
+            $this->auditService->log($payment);
 
             return response()->json(['message' => 'Pagamento atualizado com sucesso.'], JsonResponse::HTTP_OK);
-        } catch (Exception $e) {
-            $this->tfd()->rollBack();
-
+        } catch (Throwable $e) {
             Log::error('Erro ao atualizar pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
@@ -110,18 +124,16 @@ class PaymentService
     public function movePaymentFromArchive(Payment $payment): JsonResponse
     {
         try {
-            $this->tfd()->beginTransaction();
+            $this->tfd()->transaction(function () use ($payment) {
+                $payment->update([
+                    'is_payment_archived' => false,
+                ]);
+            });
 
-            $payment->update([
-                'is_payment_archived' => false,
-            ]);
-
-            $this->tfd()->commit();
+            $this->auditService->log($payment);
 
             return response()->json(['message' => 'Solicitação retirada do arquivo.'], JsonResponse::HTTP_OK);
-        } catch (Exception $e) {
-            $this->tfd()->rollBack();
-
+        } catch (Throwable $e) {
             Log::error('Erro ao mover pagamento do arquivo: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
@@ -134,18 +146,18 @@ class PaymentService
     public function movePaymentFromOthers(Payment $payment): JsonResponse
     {
         try {
-            $this->tfd()->beginTransaction();
+            $professionalId = $this->currentProfessionalId();
 
-            $payment->update([
-                'payment_professional_id' => $this->currentProfessionalId(),
-            ]);
+            $this->tfd()->transaction(function () use ($payment, $professionalId) {
+                $payment->update([
+                    'payment_professional_id' => $professionalId,
+                ]);
+            });
 
-            $this->tfd()->commit();
+            $this->auditService->log($payment);
 
             return response()->json(['message' => 'Solicitação transferida com sucesso.'], JsonResponse::HTTP_OK);
-        } catch (Exception $e) {
-            $this->tfd()->rollBack();
-
+        } catch (Throwable $e) {
             Log::error('Erro ao mover pagamento de outros: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => $e->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
