@@ -22,7 +22,7 @@ class DatabaseSeeder extends Seeder
             BudgetAllocationSeeder::class,
         ]);
 
-        $admUser = User::where('email', 'admin.tfd@saude.mt.gov.br')->first();
+        $admUser = User::where('email', 'admin.tfd@ses.mt.gov.br')->first();
 
         if ($admUser) {
             // 1. Garante ou cria o registro do profissional para o admin
