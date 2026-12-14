@@ -13,7 +13,9 @@ return new class extends Migration
     {
         Schema::create('accountabilities', function (Blueprint $table) {
             $table->id();
-            $table->integer('patient_request_id');
+            $table->foreignId('patient_request_id')
+                ->constrained('patient_requests')
+                ->cascadeOnDelete();
             $table->string('name');
             $table->softDeletes();
             $table->timestamps();

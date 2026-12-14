@@ -13,8 +13,10 @@ return new class extends Migration
     {
         Schema::create('opinions', function (Blueprint $table) {
             $table->id();
-            $table->integer('patient_request_id');
-            $table->integer('professional_id');
+            $table->foreignId('patient_request_id')
+                ->constrained('patient_requests')
+                ->cascadeOnDelete();
+            $table->foreignId('professional_id');
             $table->string('name');
             $table->text('content');
             $table->boolean('is_approved')->default(false);

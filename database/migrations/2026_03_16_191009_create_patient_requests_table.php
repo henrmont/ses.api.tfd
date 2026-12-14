@@ -11,16 +11,25 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('patient_requests', function (Blueprint $table) {
+        $coreDatabase = config('database.connections.core.database', 'ses.core');
+
+        Schema::create('patient_requests', function (Blueprint $table) use ($coreDatabase) {
             $table->id();
-            $table->foreignId('report_id');
+            $table->foreignId('report_id')
+                ->constrained('reports')
+                ->cascadeOnDelete();
             $table->foreignId('medical_professional_id')->nullable();
             $table->foreignId('social_professional_id')->nullable();
             $table->foreignId('travel_professional_id')->nullable();
             $table->foreignId('cost_assistance_professional_id')->nullable();
             $table->foreignId('accountability_professional_id')->nullable();
             $table->foreignId('owner_professional_id')->nullable();
-            $table->foreignId('hospital_unity_id')->nullable();
+
+            $table->unsignedBigInteger('hospital_unity_id')
+                ->nullable()
+                ->index()
+                ->comment("Referência lógica a {$coreDatabase}.public.cids(id)");
+
             $table->string('type');
             $table->timestamp('consultation_date')->nullable();
             $table->text('observation')->nullable();

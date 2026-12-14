@@ -13,8 +13,12 @@ return new class extends Migration
     {
         Schema::create('payment_attachments', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('payment_id');
-            $table->foreignId('patient_request_attachment_id');
+            $table->foreignId('payment_id')
+                ->constrained('payments')
+                ->cascadeOnDelete();
+            $table->foreignId('patient_request_attachment_id')
+                ->constrained('patient_request_attachments')
+                ->cascadeOnDelete();
             $table->softDeletes();
             $table->timestamps();
         });

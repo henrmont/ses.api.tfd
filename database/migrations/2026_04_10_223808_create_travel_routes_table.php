@@ -13,7 +13,9 @@ return new class extends Migration
     {
         Schema::create('travel_routes', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('travel_id');
+            $table->foreignId('travel_id')
+                ->constrained('travels')
+                ->cascadeOnDelete();
             $table->string('flight')->nullable();
             $table->string('airplane')->nullable();
             $table->timestamp('departure')->nullable();

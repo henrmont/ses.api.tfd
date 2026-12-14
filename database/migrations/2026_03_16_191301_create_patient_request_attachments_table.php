@@ -15,7 +15,9 @@ return new class extends Migration
 
         Schema::create('patient_request_attachments', function (Blueprint $table) use ($storageDatabase) {
             $table->id();
-            $table->foreignId('patient_request_id');
+            $table->foreignId('patient_request_id')
+                ->constrained('patient_requests')
+                ->cascadeOnDelete();
 
             // Em PostgreSQL, databases distintos não suportam FK física cross-database.
             // Mantemos o índice para performance e referência documental ao banco de storage.

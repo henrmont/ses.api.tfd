@@ -13,8 +13,10 @@ return new class extends Migration
     {
         Schema::create('accountability_dailies', function (Blueprint $table) {
             $table->id();
-            $table->integer('accountability_id');
-            $table->integer('daily_cost_id');
+            $table->foreignId('accountability_id')
+                ->constrained('accountabilities')
+                ->cascadeOnDelete();
+            $table->foreignId('daily_cost_id');
             $table->integer('amount');
             $table->softDeletes();
             $table->timestamps();

@@ -13,9 +13,15 @@ return new class extends Migration
     {
         Schema::create('payments', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('patient_request_id');
-            $table->foreignId('cost_assistance_id');
-            $table->foreignId('travel_id');
+            $table->foreignId('patient_request_id')
+                ->constrained('patient_requests')
+                ->cascadeOnDelete();
+            $table->foreignId('cost_assistance_id')
+                ->constrained('cost_assistances')
+                ->cascadeOnDelete();
+            $table->foreignId('travel_id')
+                ->constrained('travels')
+                ->cascadeOnDelete();
             $table->foreignId('payment_professional_id');
             $table->string('sigadoc')->nullable();
             $table->string('creditor')->nullable();

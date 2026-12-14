@@ -13,7 +13,9 @@ return new class extends Migration
     {
         Schema::create('professional_types', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('professional_id');
+            $table->foreignId('professional_id')
+                ->constrained('professionals')
+                ->cascadeOnDelete();
             $table->string('type');
             $table->timestamps();
         });
