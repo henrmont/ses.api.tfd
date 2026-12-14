@@ -2,6 +2,8 @@
 
 return [
 
+    'allow_in_production' => env('FDW_ALLOW_IN_PRODUCTION', false),
+
     'auth' => [
         'module'   => 'auth',
         'host'     => env('FDW_AUTH_HOST', '127.0.0.1'),
