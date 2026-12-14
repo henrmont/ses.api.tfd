@@ -17,20 +17,17 @@ use Illuminate\Support\Facades\Log;
 class CostAssistanceService
 {
     private const COST_ASSISTANCE_FIELDS = [
-        'passenger_id',
-        'is_patient',
+        'name',
         'type',
-        'value',
-        'description',
-        'observation',
-        'status',
+        'passenger_id',
+        'bank',
+        'agency',
+        'account',
     ];
 
     private const DAILY_FIELDS = [
         'daily_cost_id',
-        'quantity',
-        'value',
-        'observation',
+        'amount',
     ];
 
     public function __construct(

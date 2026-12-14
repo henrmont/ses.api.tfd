@@ -18,14 +18,14 @@ use Throwable;
 
 class PaymentService
 {
+    /**
+     * Campos editáveis pelo formulário de atualização do pagamento.
+     * Devem existir no $fillable da model Payment.
+     */
     private const PAYMENT_FIELDS = [
+        'sigadoc',
+        'creditor',
         'document_number',
-        'payment_date',
-        'value',
-        'status',
-        'observation',
-        'budget_allocation_id',
-        'payment_professional_id',
     ];
 
     public function __construct(
@@ -104,6 +104,13 @@ class PaymentService
         try {
             $payload = Arr::only($data, self::PAYMENT_FIELDS);
 
+            if (empty($payload)) {
+                return response()->json(
+                    ['message' => 'Nenhum campo válido foi informado para atualização.'],
+                    JsonResponse::HTTP_UNPROCESSABLE_ENTITY
+                );
+            }
+
             $this->tfd()->transaction(function () use ($payment, $payload) {
                 $payment->update($payload);
             });
@@ -148,6 +155,13 @@ class PaymentService
         try {
             $professionalId = $this->currentProfessionalId();
 
+            if (! $professionalId) {
+                return response()->json(
+                    ['message' => 'Profissional vinculado ao usuário não encontrado.'],
+                    JsonResponse::HTTP_FORBIDDEN
+                );
+            }
+
             $this->tfd()->transaction(function () use ($payment, $professionalId) {
                 $payment->update([
                     'payment_professional_id' => $professionalId,
@@ -191,7 +205,7 @@ class PaymentService
                 'Content-Disposition'           => "attachment; filename=\"{$filename}\"",
                 'Access-Control-Expose-Headers' => 'Content-Disposition',
             ]);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Log::error('Erro ao gerar PDF mesclado do pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => 'Erro ao gerar o PDF mesclado.'], JsonResponse::HTTP_BAD_REQUEST);
@@ -215,7 +229,7 @@ class PaymentService
                 'Content-Disposition'           => "attachment; filename=\"{$filename}\"",
                 'Access-Control-Expose-Headers' => 'Content-Disposition',
             ]);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             Log::error('Erro ao gerar PDF do memorando de pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
             return response()->json(['message' => 'Erro ao gerar o memorando.'], JsonResponse::HTTP_BAD_REQUEST);

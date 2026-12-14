@@ -75,7 +75,6 @@ class CostAssistanceController extends Controller
         $this->authorize('tfd/ajuda de custo listar');
 
         $patientRequests = $report->patientRequests()
-            ->whereNot('id', $patient_request->id)
             ->whereIn('type', ['Agendamento', 'Ação Judicial'])
             ->with([
                 'report.patientCare.patient',
