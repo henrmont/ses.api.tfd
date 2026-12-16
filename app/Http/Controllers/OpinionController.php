@@ -111,7 +111,7 @@ class OpinionController extends Controller
 
         $patientRequests = $report->patientRequests()
             ->with([
-                'opinions',
+                'opinions.professional',
                 ...$this->patientRequestRelations(),
             ])
             ->oldest('id')
