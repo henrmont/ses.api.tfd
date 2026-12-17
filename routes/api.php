@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountabilityController;
 use App\Http\Controllers\CostAssistanceController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DatasusController;
 use App\Http\Controllers\HospitalUnityController;
 use App\Http\Controllers\OpinionController;
@@ -323,6 +324,17 @@ Route::middleware(['api', Auth::class])
         // Emissão de documentos e PDFs
         Route::get('{payment}/download-merged-pdf', 'downloadMergedPdf')->name('download-merged-pdf');
         Route::get('{payment}/download-memo-pdf', 'downloadMemoPdf')->name('download-memo-pdf');
+    });
+
+Route::middleware(['api', Auth::class])
+    ->prefix('tfd/dashboard')
+    ->name('dashboard.')
+    ->controller(DashboardController::class)
+    ->group(function () {
+        // Datasets dos componentes da galeria de dashboards (um endpoint por componente)
+        Route::get('literal-data', 'getLiteralData')->name('literal-data');
+        Route::get('cost-assistance-vs-accountability', 'getCostAssistanceVsAccountability')
+            ->name('cost-assistance-vs-accountability');
     });
 
 
