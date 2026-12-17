@@ -8,6 +8,7 @@ class DailyCost extends Model
 {
     protected $fillable = [
         'name',
+        'type',
         'value',
         'sigtap_code',
         'overnight',

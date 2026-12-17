@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('daily_costs', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('type');
             $table->float('value', 10, 2);
             $table->string('sigtap_code');
             $table->boolean('overnight');
