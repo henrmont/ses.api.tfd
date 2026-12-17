@@ -2,335 +2,247 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <title>Solicitação de Ajuda de Custo - TFD</title>
+    <title>Solicitação de Ajuda de Custo — TFD/MT</title>
     <style>
-        /* Configuração de Página A4 sem margens externas do domPDF */
         @page {
             size: A4 portrait;
-            margin: 0 !important;
         }
 
-        * {
-            box-sizing: border-box;
+        /* No Dompdf a margem do <html> é a margem da página. */
+        html {
+            margin: 12mm;
+        }
+
+        body, p, div, table, td {
             margin: 0;
             padding: 0;
-            font-family: 'DejaVu Sans', sans-serif; /* Fonte padrão nativa do domPDF com suporte a acentuação */
         }
 
         body {
-            background-color: #ffffff;
-            color: #111111;
-            font-size: 9pt;
-            line-height: 1.2;
-            padding: 15mm 15mm 15mm 15mm;
+            font-family: Helvetica, Arial, sans-serif;
+            font-size: 8.5pt;
+            line-height: 1.35;
+            color: #222222;
         }
 
-        table {
-            width: 100%;
-            border-collapse: collapse;
+        strong {
+            color: #000000;
         }
 
-        /* Cabeçalho */
+        /* ---------- Cabeçalho ---------- */
         .header-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 12px;
-            border-bottom: 2px solid #2b3e50;
+            border-bottom: 1px solid #dddddd;
+        }
+
+        .header-table td {
+            vertical-align: middle;
             padding-bottom: 6px;
         }
 
+        .header-logo {
+            width: 30%;
+        }
+
+        .header-logo img {
+            width: 48mm;
+        }
+
         .header-title {
+            width: 50%;
             text-align: center;
-        }
-
-        .header-title h1 {
-            font-size: 14pt;
-            text-transform: uppercase;
-            color: #1a252f;
+            font-size: 10.5pt;
             font-weight: bold;
-            margin-bottom: 3px;
+            line-height: 1.2;
+            color: #000000;
         }
 
-        .header-title p {
-            font-size: 8.5pt;
-            color: #4a5568;
+        .header-side {
+            width: 20%;
         }
 
-        /* Estrutura das Seções */
-        .section-box {
-            border: 1px solid #cbd5e0;
-            border-radius: 3px;
-            margin-bottom: 10px;
-            background-color: #ffffff;
+        .doc-title {
+            text-align: center;
+            font-size: 12pt;
+            margin: 8px 0 4px 0;
+            color: #000000;
         }
 
-        .section-header {
-            background-color: #edf2f7;
-            padding: 4px 8px;
-            font-size: 8.5pt;
+        /* ---------- Blocos ---------- */
+        .block {
+            padding: 4px 2px 5px 2px;
+            border-bottom: 2px solid #444444;
+        }
+
+        .block p {
+            margin-bottom: 5px;
+        }
+
+        .block p:last-child {
+            margin-bottom: 0;
+        }
+
+        .block-last {
+            border-bottom: none;
+        }
+
+        .label-bold {
             font-weight: bold;
-            text-transform: uppercase;
-            color: #2d3748;
-            border-bottom: 1px solid #cbd5e0;
+            color: #000000;
         }
 
-        .section-body {
-            padding: 6px 8px;
+        .spacer {
+            display: inline-block;
+            width: 22px;
         }
 
-        /* Tabelas Internas de Campos */
-        .field-table {
-            width: 100%;
-            border-collapse: separate;
-            border-spacing: 6px 6px;
-            table-layout: fixed;
+        .justify {
+            text-align: justify;
         }
 
-        .field-cell {
-            vertical-align: top;
-            width: 100%;
+        .section-title {
+            text-align: center;
+            font-size: 12pt;
+            margin-top: 6px;
+            color: #000000;
         }
 
-        .field-label {
-            font-size: 7pt;
+        .payment-options {
+            text-align: center;
             font-weight: bold;
-            text-transform: uppercase;
-            color: #4a5568;
-            display: block;
-            margin-bottom: 2px;
+            font-size: 8pt;
+            margin: 2px 0 4px 0;
+            padding-bottom: 5px;
+            border-bottom: 2px solid #444444;
         }
 
-        .field-value-line {
-            border-bottom: 1px solid #718096;
-            height: auto;
-            font-size: 8.5pt;
-            color: #1a202c;
-            padding-left: 2px;
-            padding-bottom: 3px;
-            /* Alterações para permitir a quebra de texto em parágrafos longos: */
-            white-space: normal;       /* Permite quebra de linha normal */
-            word-wrap: break-word;     /* Força a quebra de palavras muito longas */
-            overflow: visible;         /* Exibe todo o conteúdo sem cortar */
+        .obs {
+            font-weight: bold;
+            text-align: justify;
+            margin-top: 10px;
         }
 
-        .field-value-box {
-            border: 1px solid #a0aec0;
-            border-radius: 2px;
-            min-height: 45px;
-            padding: 4px;
-            font-size: 8.5pt;
-            color: #1a202c;
-            background-color: #fafafa;
-        }
-
-        /* Rodapé de Assinaturas */
-        .footer-container {
-            margin-top: 20px;
-        }
-
-        .date-row {
+        .generated-at {
             text-align: right;
-            font-size: 8.5pt;
-            color: #2d3748;
-            margin-bottom: 35px;
+            margin-top: 12px;
+        }
+
+        .signature {
+            margin-top: 28px;
+            font-size: 10pt;
             font-weight: bold;
-        }
-
-        .signature-table {
-            width: 100%;
-            border-collapse: collapse;
-        }
-
-        .signature-cell {
-            width: 45%;
-            text-align: center;
-            vertical-align: top;
-        }
-
-        .signature-space {
-            width: 10%;
-        }
-
-        .signature-line {
-            border-top: 1px solid #2d3748;
-            margin-bottom: 4px;
-        }
-
-        .signature-label {
-            font-size: 7.5pt;
-            color: #4a5568;
-            font-weight: bold;
-            text-transform: uppercase;
+            color: #333333;
         }
     </style>
 </head>
 <body>
 
-    <!-- CABEÇALHO -->
+    {{-- CABEÇALHO --}}
     <table class="header-table">
         <tr>
-            <td class="header-title">
-                <h1>Solicitação de Ajuda de Custo</h1>
-                <p>Tratamento Fora do Domicílio — TFD</p>
+            <td class="header-logo">
+                @if ($doc['logo_ses'])
+                    <img src="{{ $doc['logo_ses'] }}" alt="SES - Governo de Mato Grosso">
+                @endif
             </td>
+            <td class="header-title">
+                GOVERNO DO ESTADO DE MATO GROSSO<br>
+                SECRETARIA DE ESTADO DE SAÚDE<br>
+                TFD - TRATAMENTO FORA DOMICÍLIO
+            </td>
+            <td class="header-side"></td>
         </tr>
     </table>
 
-    <!-- CATEGORIA 1: SOLICITAÇÃO DE AJUDA DE CUSTO -->
-    <div class="section-box">
-        <div class="section-header">SOLICITAÇÃO DE AJUDA DE CUSTO</div>
-        <div class="section-body">
-            <table class="field-table">
-                <tr>
-                    <td class="field-cell">
-                        <span class="field-label">Paciente</span>
-                        <div class="field-value-line">{{ $patient_request['report']['patient_care']['patient']['name'] ?? '' }}</div>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell">
-                        <div class="field-value-line">
-                            <p>Eu, <strong>{{ $patient_request['report']['patient_care']['patient']['name'] ?? '' }}</strong></p>
-                            <p>Portador do CPF n° <strong>{{ $patient_request['report']['patient_care']['patient']['document'] ?? '' }}</strong></p>
-                            <p>Residente e domiciliado na 
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['address'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['number'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['complement'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['neighborhood'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['city'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['state'] ?? '' }}</strong>
-                                <strong>{{ $patient_request['report']['patient_care']['patient']['cep'] ?? '' }}</strong>
-                            </p>
-                            <p>Telefone: <strong>{{ $patient_request['report']['patient_care']['patient']['phone'] ? 'Fixo '.$patient_request['report']['patient_care']['patient']['phone'] : 'Celular '.$patient_request['report']['patient_care']['patient']['cell_phone'] }}</strong></p>
-                        </div> 
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell">
-                        <span class="field-label">Acompanhantes</span>
-                        <div class="field-value-line">
-                            @foreach($patient_request['travels'] as $travel)
-                                @foreach($travel['passengers'] as $passenger)
-                                <div>
-                                    @if(!$passenger['is_patient'])
-                                        {{ $passenger['escort']['name'] ?? '' }}
-                                    @endif
-                                </div>
-                                @endforeach
-                            @endforeach
-                        </div>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell">
-                        <div class="field-value-line">
-                            <p>Usuário do SUS/TFD/MT, especialidade <strong>{{ $patient_request['report']['specialty'] ?? '' }}</strong></p>
-                            <p>Diagnóstico: <strong>{{ $patient_request['report']['cid']['code'].' - '.$patient_request['report']['cid']['name'] ?? '' }}</strong></p>
-                        </div> 
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell">
-                        <div class="field-value-line">
-                            <p>Consulta agendada no: <strong>{{ $patient_request['hospital_unity']['name'] ?? '' }}</strong></p>
-                            <p>(Desde) Na data de: <strong>{{ $patient_request['consultation_date'] ?? '' }}</strong></p>
-                        </div> 
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell">
-                        <div class="field-value-line">
-                            <p>Conforme o item 9.1 e 9.2 do manual do TFD aprovado pela RESOLUÇÃO CIB/MT N° 776 DE 14 DE DEZEMBRO DE 2023, baseado na portaria SAS n° 055/99, o paciente Pré e Pós-transplante e o acompanhante tem direito a 15(quinze) diárias iniciais, e paciente de ouytas patologias tem direito a 5(cinco) diárias iniciais, e a partir da segunda consulta, tem direito a 15(quinze) diárias. Caso o paciente e acompanhante permanecerem no seu destino por período inferior, as diárias não utilizadas serão abatidas no próximo agendamento do paciente.</p>
-                            <p>Dr(a): <strong>{{ $patient_request['medical_professional']['name'] ?? '' }}</strong></p>
-                        </div> 
-                    </td>
-                </tr>
-                <!-- <tr>
-                    <td class="field-cell" colspan="2">
-                        <span class="field-label">5. Acompanhante</span>
-                        <div class="field-value-line">{{ $solicitacao->acompanhante_nome ?? '' }}</div>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell" style="width: 40%;">
-                        <span class="field-label">6. Especialidade</span>
-                        <div class="field-value-line">{{ $solicitacao->especialidade ?? '' }}</div>
-                    </td>
-                    <td class="field-cell" style="width: 30%;">
-                        <span class="field-label">7. CID</span>
-                        <div class="field-value-line">{{ $solicitacao->cid ?? '' }}</div>
-                    </td>
-                    <td class="field-cell" style="width: 30%;">
-                        <span class="field-label">9. Data da Consulta</span>
-                        <div class="field-value-line">
-                            {{ isset($solicitacao->data_consulta) ? \Carbon\Carbon::parse($solicitacao->data_consulta)->format('d/m/Y') : '' }}
-                        </div>
-                    </td>
-                </tr>
-                <tr>
-                    <td class="field-cell" style="width: 50%;">
-                        <span class="field-label">8. Hospital</span>
-                        <div class="field-value-line">{{ $solicitacao->hospital ?? '' }}</div>
-                    </td>
-                    <td class="field-cell" style="width: 50%;">
-                        <span class="field-label">10. Médico Responsável</span>
-                        <div class="field-value-line">{{ $solicitacao->medico_responsavel ?? '' }}</div>
-                    </td>
-                </tr> -->
-            </table>
-        </div>
+    <div class="doc-title">SOLICITAÇÃO DE AJUDA DE CUSTO</div>
+
+    {{-- PACIENTE --}}
+    <div class="block">
+        <p><span class="label-bold">Paciente:</span> {{ $doc['patient_name'] }}</p>
     </div>
 
-    <!-- CATEGORIA 2: DADOS PARA EFETUAÇÃO DO PAGAMENTO -->
-    <div class="section-box">
-        <div class="section-header">Dados para Efetuação do Pagamento</div>
-        <div class="section-body">
-            <table class="field-table">
-                <tr>
-                    <td class="field-cell" style="width: 100%;">
-                        <p>Em nome de <strong>{{ $cost_assistance['passenger']['patient']['name'] ?? $cost_assistance['passenger']['escort']['name'] }}</strong></p>
-                        <p>Portador do CPF n°  <strong>{{ $cost_assistance['passenger']['patient']['document'] ?? $cost_assistance['passenger']['escort']['document'] }}</strong></p>
-                        <p>Banco:  <strong>{{ $cost_assistance['bank'] ?? '' }}</strong>, Agência: <strong>{{ $cost_assistance['agency'] ?? '' }}</strong>, Conta: <strong>{{ $cost_assistance['account'] ?? '' }}</strong></p>
-                    </td>
-                </tr>
-            </table>
-        </div>
+    <div class="block">
+        <p>Eu, <strong>{{ $doc['patient_name'] }}</strong></p>
+        <p>Portador do <strong>{{ $doc['patient_document'] }}</strong></p>
+        <p>Residente e domiciliado na <strong>{{ $doc['patient_address'] }}</strong></p>
+        <p>
+            Telefone: <strong>{{ $doc['patient_phone'] }}</strong>
+            <span class="spacer"></span>
+            Celular: <strong>{{ $doc['patient_cellphone'] }}</strong>
+        </p>
     </div>
 
-    <!-- CATEGORIA 3: PARA USO EXCLUSIVO DO TFD -->
-    <div class="section-box">
-        <div class="section-header">Para Uso Exclusivo do TFD</div>
-        <div class="section-body">
-            <table class="field-table">
-                <tr>
-                    <td class="field-cell" style="width: 100%;">
-                        <p>Valor:  <strong>{{ $cost_assistance['total_dailies'] ?? '' }}</strong></p>
-                    </td>
-                </tr>
-            </table>
-        </div>
+    <div class="block">
+        <p><span class="label-bold">Acompanhante(s):</span> {{ $doc['escort_names'] }}</p>
     </div>
 
-    <!-- RODAPÉ DE DATA E ASSINATURAS -->
-    <div class="footer-container">
-        <!-- <div class="date-row">
-            Data: {{ isset($data_emissao) ? \Carbon\Carbon::parse($data_emissao)->format('d/m/Y') : '____ / ____ / ________' }}
-        </div>
-
-        <table class="signature-table">
-            <tr>
-                <td class="signature-cell">
-                    <div class="signature-line"></div>
-                    <div class="signature-label">Assinatura do Paciente ou Responsável</div>
-                </td>
-                <td class="signature-space"></td>
-                <td class="signature-cell">
-                    <div class="signature-line"></div>
-                    <div class="signature-label">Assinatura / Carimbo TFD</div>
-                </td>
-            </tr>
-        </table> -->
+    <div class="block">
+        <p>Usuário do SUS/TFD/MT, especialidade: <strong>{{ $doc['specialty'] }}</strong></p>
+        <p>Diagnóstico: <strong>{{ $doc['diagnosis'] }}</strong></p>
     </div>
+
+    <div class="block">
+        <p>
+            Consulta agendada no: <strong>{{ $doc['hospital_name'] }}</strong>
+            <span class="spacer"></span>
+            Cidade: <strong>{{ $doc['hospital_location'] }}</strong>
+        </p>
+        <p>(Desde) Na data de: <strong>{{ $doc['consultation_date'] ?? 'NÃO INFORMADO' }}</strong></p>
+    </div>
+
+    <div class="block">
+        <p class="justify">
+            Conforme o item 9.1 e 9.2 do manual do TFD aprovado pela RESOLUÇÃO CIB/MT Nº 776 DE 14 DE DEZEMBRO DE 2023,
+            baseado na portaria SAS nº 055/99, o paciente Pré e Pós-transplante e o acompanhante tem direito a 15 (quinze)
+            diárias iniciais, e pacientes de outras patologias tem direito a 5 (cinco) diárias iniciais, e a partir da
+            segunda consulta, tem direito a 15 (quinze) diárias. Caso o paciente e acompanhante permanecerem no seu destino
+            por período inferior, as diárias não utilizadas serão abatidas no próximo agendamento do paciente.
+        </p>
+        <p>Dr(a). <strong>{{ $doc['doctor_name'] }}</strong></p>
+    </div>
+
+    <div class="block">
+        <p>
+            Data: <strong>{{ $doc['request_date'] }}</strong>
+            <span class="spacer"></span>
+            Assinatura: <strong>EM ANEXO</strong>
+            <span class="spacer"></span>
+            Número SIGADOC: <strong>{{ $doc['sigadoc'] }}</strong>
+        </p>
+    </div>
+
+    {{-- PAGAMENTO --}}
+    <div class="section-title">DADOS PARA EFETUAÇÃO DO PAGAMENTO</div>
+    <div class="payment-options">
+        ( {{ $doc['bank_transfer'] ? 'X' : ' ' }} ) Pagamento em conta bancária
+        <span class="spacer"></span><span class="spacer"></span>
+        ( {{ $doc['bank_transfer'] ? ' ' : 'X' }} ) Pagamento por ordem bancária
+    </div>
+
+    <div class="block block-last">
+        <p>Em nome de <strong>{{ $doc['beneficiary_name'] }}</strong></p>
+        <p>Portador do <strong>{{ $doc['beneficiary_doc'] }}</strong></p>
+        <p>
+            Banco: <strong>{{ $doc['bank'] }}</strong>
+            &nbsp;&nbsp;Agência: <strong>{{ $doc['agency'] }}</strong>
+            &nbsp;&nbsp;Conta: <strong>{{ $doc['account'] }}</strong>
+        </p>
+    </div>
+
+    {{-- USO DO TFD --}}
+    <div class="section-title">PARA USO EXCLUSIVO DO TFD</div>
+    <p>
+        Valor: <strong>{{ $doc['total_value'] }}</strong>
+        <span class="spacer"></span><span class="spacer"></span>
+        <strong>( &nbsp;) Débito &nbsp;&nbsp;( X ) Crédito</strong>
+    </p>
+
+    <p class="obs">OBS: {{ $doc['observation'] }}</p>
+
+    <p class="generated-at">Data: <strong>{{ $doc['generated_at'] }}</strong></p>
+
+    <p class="signature">Funcionário do TFD (carimbo e assinatura): ___________________________</p>
 
 </body>
 </html>

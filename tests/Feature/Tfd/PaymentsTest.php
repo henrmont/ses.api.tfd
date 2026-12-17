@@ -13,11 +13,13 @@ use App\Models\Report;
 use App\Models\Travel;
 use App\Models\User;
 use App\Services\AuditService;
+use App\Services\PDFBuilderService;
 use App\Services\PatientRequestService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Permission;
@@ -496,7 +498,10 @@ describe('Rotas de pagamentos (payments) da api.tfd', function () {
 
         app()->bind(
             PaymentService::class,
-            fn ($app) => new PaymentService($app->make(AuditService::class))
+            fn ($app) => new PaymentService(
+                $app->make(AuditService::class),
+                $app->make(PDFBuilderService::class)
+            )
         );
 
         $this->permissions = [
@@ -678,7 +683,10 @@ describe('PaymentService (regras de negócio e auditoria)', function () {
         $this->auditMock = $this->mock(AuditService::class);
         $this->auditMock->shouldReceive('log')->andReturnNull();
 
-        $this->service = new PaymentService($this->auditMock);
+        // A geração dos PDFs fica no PDFBuilderService; aqui só a delegação e a resposta.
+        $this->pdfBuilderMock = Mockery::mock(PDFBuilderService::class);
+
+        $this->service = new PaymentService($this->auditMock, $this->pdfBuilderMock);
     });
 
     it('atualiza dados do pagamento e executa transições de estado', function () {
@@ -713,4 +721,104 @@ describe('PaymentService (regras de negócio e auditoria)', function () {
         expect($this->service->movePaymentFromOthers($payment)->getStatusCode())->toBe(JsonResponse::HTTP_OK);
         expect((int) $payment->fresh()->payment_professional_id)->toBe($this->actorProfessional->id);
     });
+
+    it('baixa o PDF mesclado gerado pelo PDFBuilderService', function () {
+        $payment = createPaymentRecord();
+
+        $this->pdfBuilderMock->shouldReceive('buildMergedPdf')
+            ->once()
+            ->withArgs(fn (Payment $arg) => $arg->is($payment))
+            ->andReturn('%PDF-1.4 mesclado');
+
+        $response = $this->service->downloadMergedPdf($payment);
+
+        expect($response->getStatusCode())->toBe(JsonResponse::HTTP_OK)
+            ->and($response->getContent())->toBe('%PDF-1.4 mesclado')
+            ->and($response->headers->get('Content-Type'))->toBe('application/pdf')
+            ->and($response->headers->get('Content-Disposition'))
+                ->toBe("attachment; filename=\"processo_{$payment->id}_completo.pdf\"")
+            ->and($response->headers->get('Access-Control-Expose-Headers'))->toBe('Content-Disposition');
+    });
+
+    it('baixa o memorando com o número do documento no nome do arquivo', function () {
+        $payment = createPaymentRecord(['document_number' => 'MEM-2026-10']);
+
+        $this->pdfBuilderMock->shouldReceive('buildPaymentMemoPdf')
+            ->once()
+            ->withArgs(fn (Payment $arg) => $arg->is($payment))
+            ->andReturn('%PDF-1.4 memorando');
+
+        $response = $this->service->downloadMemoPdf($payment);
+
+        expect($response->getStatusCode())->toBe(JsonResponse::HTTP_OK)
+            ->and($response->getContent())->toBe('%PDF-1.4 memorando')
+            ->and($response->headers->get('Content-Type'))->toBe('application/pdf')
+            ->and($response->headers->get('Content-Disposition'))
+                ->toBe('attachment; filename="memorando_MEM-2026-10.pdf"');
+    });
+
+    it('usa o id do pagamento no nome do memorando quando não há número do documento', function () {
+        $payment = createPaymentRecord();
+        $payment->document_number = null;
+
+        $this->pdfBuilderMock->shouldReceive('buildPaymentMemoPdf')->once()->andReturn('%PDF-1.4');
+
+        $response = $this->service->downloadMemoPdf($payment);
+
+        expect($response->headers->get('Content-Disposition'))
+            ->toBe("attachment; filename=\"memorando_{$payment->id}.pdf\"");
+    });
+
+    it('retorna 400, registra log e oculta o motivo com APP_DEBUG desligado quando o PDF falha', function (
+        string $method,
+        string $builderMethod,
+        string $message,
+        string $logMessage
+    ) {
+        config(['app.debug' => false]);
+        $payment = createPaymentRecord();
+
+        $this->pdfBuilderMock->shouldReceive($builderMethod)
+            ->once()
+            ->andThrow(new RuntimeException('falha interna'));
+
+        Log::shouldReceive('error')
+            ->once()
+            ->withArgs(fn (string $log, array $context) => str_starts_with($log, $logMessage)
+                && str_contains($log, 'falha interna')
+                && $context['payment_id'] === $payment->id
+                && isset($context['local'], $context['trace']));
+
+        $response = $this->service->{$method}($payment);
+
+        expect($response)->toBeInstanceOf(JsonResponse::class)
+            ->and($response->getStatusCode())->toBe(JsonResponse::HTTP_BAD_REQUEST)
+            ->and($response->getData(true))->toBe(['message' => $message]);
+    })->with([
+        'PDF mesclado' => ['downloadMergedPdf', 'buildMergedPdf', 'Erro ao gerar o PDF mesclado.', 'Erro ao gerar PDF mesclado do pagamento'],
+        'memorando' => ['downloadMemoPdf', 'buildPaymentMemoPdf', 'Erro ao gerar o memorando.', 'Erro ao gerar PDF do memorando de pagamento'],
+    ]);
+
+    it('mostra o motivo da falha na mensagem quando APP_DEBUG está ligado', function (
+        string $method,
+        string $builderMethod,
+        string $message
+    ) {
+        config(['app.debug' => true]);
+        $payment = createPaymentRecord();
+
+        $this->pdfBuilderMock->shouldReceive($builderMethod)
+            ->once()
+            ->andThrow(new RuntimeException('relação inexistente'));
+
+        Log::shouldReceive('error')->once();
+
+        $response = $this->service->{$method}($payment);
+
+        expect($response->getStatusCode())->toBe(JsonResponse::HTTP_BAD_REQUEST)
+            ->and($response->getData(true))->toBe(['message' => $message]);
+    })->with([
+        'PDF mesclado' => ['downloadMergedPdf', 'buildMergedPdf', 'Erro ao gerar o PDF mesclado: relação inexistente'],
+        'memorando' => ['downloadMemoPdf', 'buildPaymentMemoPdf', 'Erro ao gerar o memorando: relação inexistente'],
+    ]);
 });

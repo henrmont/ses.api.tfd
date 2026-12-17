@@ -12,7 +12,7 @@ class HospitalUnity extends Model
     protected $fillable = [
         'name',
         'cnes',
-        'city',
-        'state',
+        'city_ibge_code',
+        'state_code',
     ];
 }

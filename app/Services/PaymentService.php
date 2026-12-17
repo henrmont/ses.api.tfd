@@ -4,16 +4,12 @@ namespace App\Services;
 
 use App\Models\Payment;
 use App\Models\Professional;
-use Barryvdh\DomPDF\Facade\Pdf;
-use Exception;
 use Illuminate\Database\Connection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use setasign\Fpdi\Fpdi;
-use setasign\Fpdi\PdfParser\StreamReader;
 use Throwable;
 
 class PaymentService
@@ -29,7 +25,8 @@ class PaymentService
     ];
 
     public function __construct(
-        protected AuditService $auditService
+        protected AuditService $auditService,
+        protected PDFBuilderService $pdfBuilderService
     ) {}
 
     /**
@@ -190,25 +187,15 @@ class PaymentService
     public function downloadMergedPdf(Payment $payment): Response|JsonResponse
     {
         try {
-            $payment->load($this->mergedPdfRelations());
+            $pdfBinary = $this->pdfBuilderService->buildMergedPdf($payment);
 
-            $attachments = $payment->paymentAttachments->map(fn($item) => [
-                'id'      => $item->patientRequestAttachment->id ?? null,
-                'content' => $item->patientRequestAttachment->archive->archive ?? '',
-            ])->toArray();
-
-            $pdfBinary = $this->generateMergedPdf($payment->toArray(), $attachments);
-            $filename  = "processo_{$payment->id}_completo.pdf";
-
-            return response($pdfBinary, JsonResponse::HTTP_OK, [
-                'Content-Type'                  => 'application/pdf',
-                'Content-Disposition'           => "attachment; filename=\"{$filename}\"",
-                'Access-Control-Expose-Headers' => 'Content-Disposition',
-            ]);
+            return $this->pdfResponse($pdfBinary, "processo_{$payment->id}_completo.pdf");
         } catch (Throwable $e) {
-            Log::error('Erro ao gerar PDF mesclado do pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao gerar PDF mesclado do pagamento: ' . $e->getMessage(), ['payment_id' => $payment->id, 'local' => $e->getFile() . ':' . $e->getLine(), 'trace' => $e->getTraceAsString()]);
 
-            return response()->json(['message' => 'Erro ao gerar o PDF mesclado.'], JsonResponse::HTTP_BAD_REQUEST);
+            return response()->json([
+                'message' => config('app.debug') ? 'Erro ao gerar o PDF mesclado: ' . $e->getMessage() : 'Erro ao gerar o PDF mesclado.',
+            ], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
@@ -218,21 +205,16 @@ class PaymentService
     public function downloadMemoPdf(Payment $payment): Response|JsonResponse
     {
         try {
-            $payment->load($this->memoPdfRelations());
-
-            $pdfBinary  = $this->generateMemoPdf($payment->toArray());
+            $pdfBinary  = $this->pdfBuilderService->buildPaymentMemoPdf($payment);
             $identifier = $payment->document_number ?: $payment->id;
-            $filename   = "memorando_{$identifier}.pdf";
 
-            return response($pdfBinary, JsonResponse::HTTP_OK, [
-                'Content-Type'                  => 'application/pdf',
-                'Content-Disposition'           => "attachment; filename=\"{$filename}\"",
-                'Access-Control-Expose-Headers' => 'Content-Disposition',
-            ]);
+            return $this->pdfResponse($pdfBinary, "memorando_{$identifier}.pdf");
         } catch (Throwable $e) {
-            Log::error('Erro ao gerar PDF do memorando de pagamento: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+            Log::error('Erro ao gerar PDF do memorando de pagamento: ' . $e->getMessage(), ['payment_id' => $payment->id, 'local' => $e->getFile() . ':' . $e->getLine(), 'trace' => $e->getTraceAsString()]);
 
-            return response()->json(['message' => 'Erro ao gerar o memorando.'], JsonResponse::HTTP_BAD_REQUEST);
+            return response()->json([
+                'message' => config('app.debug') ? 'Erro ao gerar o memorando: ' . $e->getMessage() : 'Erro ao gerar o memorando.',
+            ], JsonResponse::HTTP_BAD_REQUEST);
         }
     }
 
@@ -251,197 +233,14 @@ class PaymentService
     }
 
     /**
-     * Relacionamentos necessários para o PDF mesclado.
+     * Resposta de download de PDF.
      */
-    private function mergedPdfRelations(): array
+    private function pdfResponse(string $pdfBinary, string $filename): Response
     {
-        return [
-            'paymentAttachments',
-            'patientRequest.report.patientCare.patient',
-            'patientRequest.report.cid',
-            'patientRequest.travels.passengers.patient',
-            'patientRequest.travels.passengers.escort',
-            'patientRequest.hospitalUnity',
-            'patientRequest.medicalProfessional',
-            'patientRequest.travelProfessional',
-            'costAssistance.passenger.patient',
-            'costAssistance.passenger.escort',
-            'travel.passengers.patient.fileDocument',
-            'travel.passengers.escort.fileDocument',
-            'travel.travelRoutes',
-        ];
-    }
-
-    /**
-     * Relacionamentos necessários para o PDF de memorando.
-     */
-    private function memoPdfRelations(): array
-    {
-        return [
-            'paymentAttachments',
-            'patientRequest.report.patientCare.patient',
-            'patientRequest.report.cid',
-            'patientRequest.travels.passengers.patient',
-            'patientRequest.travels.passengers.escort',
-            'patientRequest.hospitalUnity',
-            'patientRequest.medicalProfessional',
-            'patientRequest.travelProfessional',
-            'costAssistance.passenger.patient',
-            'costAssistance.passenger.escort',
-            'costAssistance.costAssistanceDailies.dailyCost',
-            'travel.passengers.patient.fileDocument',
-            'travel.passengers.escort.fileDocument',
-            'travel.travelRoutes',
-        ];
-    }
-
-    /*
-    |--------------------------------------------------------------------------
-    | Métodos Privados Auxiliares para Mesclagem de PDFs
-    |--------------------------------------------------------------------------
-    */
-
-    private function generateMergedPdf(array $data, array $attachments): string
-    {
-        $fpdi = new Fpdi();
-
-        // 1. Capa da ajuda de custo
-        $costAssistancePdfBinary = Pdf::loadView('pdf.cost-assistance', $data)->output();
-        $this->appendPdfFromStream($fpdi, $costAssistancePdfBinary);
-
-        // 2. Requerimento de ajuda de custo
-        if (isset($attachments[0])) {
-            $this->appendAttachment($attachments[0], $fpdi);
-        }
-
-        // 3. Declaração médica
-        if (count($attachments) === 4 && isset($attachments[1])) {
-            $this->appendAttachment($attachments[1], $fpdi);
-        }
-
-        // 4. Parecer médico
-        $medicalOpinionPdfBinary = Pdf::loadView('pdf.medical-opinion', $data)->output();
-        $this->appendPdfFromStream($fpdi, $medicalOpinionPdfBinary);
-
-        // 5. Passagem
-        $travelPdfBinary = Pdf::loadView('pdf.travel', $data)->output();
-        $this->appendPdfFromStream($fpdi, $travelPdfBinary);
-
-        // 6. Anexos de documentos dos passageiros
-        if (!empty($data['travel']['passengers'])) {
-            foreach ($data['travel']['passengers'] as $passenger) {
-                try {
-                    if (!empty($passenger['patient']['file_document'])) {
-                        $this->appendAttachment($passenger['patient']['file_document'], $fpdi);
-                    }
-                    if (!empty($passenger['escort']['file_document'])) {
-                        $this->appendAttachment($passenger['escort']['file_document'], $fpdi);
-                    }
-                } catch (Exception $e) {
-                    Log::error("Falha ao mesclar documentos do passageiro: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
-                }
-            }
-        }
-
-        // 7. Comprovante bancário
-        if (count($attachments) === 4 && isset($attachments[2])) {
-            $this->appendAttachment($attachments[2], $fpdi);
-        } elseif (isset($attachments[1])) {
-            $this->appendAttachment($attachments[1], $fpdi);
-        }
-
-        // 8. Situação cadastral
-        if (count($attachments) === 4 && isset($attachments[3])) {
-            $this->appendAttachment($attachments[3], $fpdi);
-        } elseif (isset($attachments[2])) {
-            $this->appendAttachment($attachments[2], $fpdi);
-        }
-
-        return $fpdi->Output('S');
-    }
-
-    private function generateMemoPdf(array $data): string
-    {
-        $fpdi = new Fpdi();
-        $paymentPdfBinary = Pdf::loadView('pdf.payment-memo', $data)->output();
-        $this->appendPdfFromStream($fpdi, $paymentPdfBinary);
-
-        return $fpdi->Output('S');
-    }
-
-    private function appendAttachment(array $attachment, Fpdi $fpdi): void
-    {
-        try {
-            $base64 = $attachment['content'] ?? $attachment['archive'] ?? '';
-            if (empty($base64)) {
-                return;
-            }
-
-            if ($this->isPdfBase64($base64)) {
-                $pdfBinary = $this->decodeBase64($base64);
-                $this->appendPdfFromStream($fpdi, $pdfBinary);
-            } else {
-                $imagePdfBinary = $this->convertImageBase64ToPdf($base64, '15mm');
-                $this->appendPdfFromStream($fpdi, $imagePdfBinary);
-            }
-        } catch (Exception $e) {
-            $attachmentId = $attachment['id'] ?? 'desconhecido';
-            Log::error("Falha ao mesclar anexo ID {$attachmentId}: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
-        }
-    }
-
-    private function appendPdfFromStream(Fpdi $fpdi, string $pdfContent): void
-    {
-        $stream    = StreamReader::createByString($pdfContent);
-        $pageCount = $fpdi->setSourceFile($stream);
-
-        for ($pageNo = 1; $pageNo <= $pageCount; $pageNo++) {
-            $templateId  = $fpdi->importPage($pageNo);
-            $size        = $fpdi->getTemplateSize($templateId);
-            $orientation = $size['width'] > $size['height'] ? 'L' : 'P';
-
-            $fpdi->AddPage($orientation, [$size['width'], $size['height']]);
-            $fpdi->useTemplate($templateId);
-        }
-    }
-
-    private function convertImageBase64ToPdf(string $imageBase64, string $margin = '15mm'): string
-    {
-        if (!str_contains($imageBase64, 'data:image')) {
-            $imageBase64 = 'data:image/jpeg;base64,' . $imageBase64;
-        }
-
-        $html = "
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <style>
-                @page { margin: {$margin}; }
-                body { margin: 0; padding: 0; background: #ffffff; text-align: center; }
-                .wrapper { width: 100%; height: 100vh; display: flex; align-items: center; justify-content: center; }
-                img { max-width: 100%; max-height: 100%; object-fit: contain; }
-            </style>
-        </head>
-        <body>
-            <div class=\"wrapper\">
-                <img src=\"{$imageBase64}\" />
-            </div>
-        </body>
-        </html>";
-
-        return Pdf::loadHTML($html)->setPaper('a4', 'portrait')->output();
-    }
-
-    private function isPdfBase64(string $base64): bool
-    {
-        return str_contains($base64, 'data:application/pdf') || str_starts_with(ltrim($base64), 'JVBERi0');
-    }
-
-    private function decodeBase64(string $base64): string
-    {
-        if (preg_match('/^data:.*;base64,/', $base64, $matches)) {
-            $base64 = substr($base64, strlen($matches[0]));
-        }
-        return base64_decode($base64);
+        return response($pdfBinary, JsonResponse::HTTP_OK, [
+            'Content-Type'                  => 'application/pdf',
+            'Content-Disposition'           => "attachment; filename=\"{$filename}\"",
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+        ]);
     }
 }
